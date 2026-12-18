@@ -413,14 +413,17 @@ object BleNaviManager {
         val msg = raw.trim()
         when {
             msg.contains("CMD|MEDIA_TOGGLE") -> {
+                clearMediaBacklog()
                 NowPlayingManager.toggle()
                 updateDebugLog("보드 터치 → 재생/일시정지")
             }
             msg.contains("CMD|MEDIA_NEXT") -> {
+                clearMediaBacklog()
                 NowPlayingManager.next()
                 updateDebugLog("보드 터치 → 다음 곡")
             }
             msg.contains("CMD|MEDIA_PREV") -> {
+                clearMediaBacklog()
                 NowPlayingManager.prev()
                 updateDebugLog("보드 터치 → 이전 곡")
             }
@@ -627,6 +630,13 @@ object BleNaviManager {
         drain()
     }
 
+    fun clearMediaBacklog() {
+        synchronized(queueLock) {
+            purgeTagLocked("IMGB")
+            purgeTagLocked(LYRIC_TAG)
+        }
+    }
+
     private fun purgeTagLocked(tag: String) {
         val it = writeQueue.iterator()
         while (it.hasNext()) {
@@ -668,8 +678,8 @@ object BleNaviManager {
             synchronized(queueLock) { writeQueue.addFirst(next) }
         }
         val waitMs = if (ok) {
-            if (next.tag == TEXT_TAG || next.tag == MEDIA_TAG || next.tag == LYRIC_TAG) 8L else 18L
-        } else 60L
+            if (next.tag == TEXT_TAG || next.tag == MEDIA_TAG || next.tag == LYRIC_TAG) 4L else 8L
+        } else 40L
         handler.postDelayed({
             writing = false
             drain()
