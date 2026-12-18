@@ -1,0 +1,430 @@
+package com.example.esp32navibridge
+
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.content.Intent
+import android.graphics.Rect
+import android.os.Handler
+import android.os.Looper
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import kotlin.math.abs
+
+class NaviAccessibilityService : AccessibilityService() {
+
+    private var lastRunMs = 0L
+    private val pollHandler = Handler(Looper.getMainLooper())
+    private var polling = false
+    // 하단 바에서 남은 거리를 못 읽기 시작한 시각 (15초 넘으면 보드 값을 지운다)
+    private var emptyBottomSince = 0L
+
+    data class TextNode(val top: Int, val left: Int, val text: String, val right: Int = 0, val bottom: Int = 0)
+
+    companion object {
+        @Volatile
+        var instance: NaviAccessibilityService? = null
+            private set
+    }
+
+    fun launchPackage(pkg: String): Boolean {
+        val intent = packageManager.getLaunchIntentForPackage(pkg) ?: return false
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+        startActivity(intent)
+        return true
+    }
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        instance = this
+        serviceInfo = serviceInfo?.apply {
+            flags = flags or
+                AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
+                AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS or
+                AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+        }
+        if (!polling) {
+            polling = true
+            pollHandler.post(object : Runnable {
+                override fun run() {
+                    scanNaviWindows()
+                    pollHandler.postDelayed(this, 250L)
+                }
+            })
+        }
+    }
+
+    override fun onDestroy() {
+        if (instance === this) instance = null
+        polling = false
+        pollHandler.removeCallbacksAndMessages(null)
+        super.onDestroy()
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        scanNaviWindows()
+    }
+
+    private fun scanNaviWindows() {
+        val now = System.currentTimeMillis()
+        // 거리·속도 변화가 바로 나가도록 디바운스를 100ms로 줄인다
+        if (now - lastRunMs < 60L) return
+
+        val rawNodes = mutableListOf<TextNode>()
+        var foundPkg: String? = null
+        var winBounds = Rect()
+
+        val allWindows = windows
+        if (allWindows != null) {
+            for (win in allWindows) {
+                val root = win.root ?: continue
+                val pkg = root.packageName?.toString().orEmpty()
+                if (pkg.contains("tmap") || pkg.contains("nmap")) {
+                    foundPkg = pkg
+                    win.getBoundsInScreen(winBounds)
+                    collectTextNodes(root, rawNodes)
+                }
+                root.recycle()
+            }
+        }
+
+        if (rawNodes.isEmpty()) {
+            val root = rootInActiveWindow ?: return
+            val pkg = root.packageName?.toString().orEmpty()
+            if (pkg.contains("tmap") || pkg.contains("nmap")) {
+                foundPkg = pkg
+                root.getBoundsInScreen(winBounds)
+                collectTextNodes(root, rawNodes)
+            }
+            root.recycle()
+        }
+
+        val pkg = foundPkg
+        if (pkg == null) {
+            try {
+                ScreenCaptureManager.setFullNaviVisible(false)
+            } catch (t: Throwable) {
+            }
+            return
+        }
+        if (rawNodes.isEmpty()) return
+        lastRunMs = now
+
+        val appCode = if (pkg.contains("tmap")) "TMAP" else "NAVER"
+        rawNodes.sortWith(compareBy<TextNode> { it.top }.thenBy { it.left })
+        val nodes = mergeSplitUnits(rawNodes)
+
+        val screenH = resources.displayMetrics.heightPixels.coerceAtLeast(1)
+        val screenW = resources.displayMetrics.widthPixels.coerceAtLeast(1)
+        val isPipWindow = winBounds.height() in 100..(screenH * 0.45f).toInt()
+
+        var turnDist = ""
+        var dist2 = ""
+        var road = ""
+        var camSpd = ""
+        var camDist = ""
+        var camSpdRect: Rect? = null
+        var camDistRect: Rect? = null
+        var remDist = ""
+        var eta = ""
+        var screenSpd = -1
+
+        val allText = nodes.joinToString(" ") { it.text }
+        val dir = detectDirectionOrNull(allText)
+
+        val distRegex = Regex("""(\d+(?:\.\d+)?\s*(?:km|m|Km|M|KM))""")
+        val speedLimitRegex = Regex("""^(30|40|50|60|70|80|90|100|110)$""")
+        val etaRegex = Regex("""(?:(?:오전|오후)?\s*\d{1,2}:\d{2}\s*(?:AM|PM|도착)?|\d+\s*시간\s*\d+\s*분|\d+\s*분)""")
+
+        if (isPipWindow) {
+            // Compact PiP window: top half = turnDist, bottom half = camera + camDist
+            val midY = winBounds.top + winBounds.height() / 2
+            for (node in nodes) {
+                val clean = node.text.replace("\n", " ").trim()
+                if (clean.isEmpty()) continue
+                if (node.top <= midY) {
+                    val m = distRegex.find(clean)
+                    if (m != null && turnDist.isEmpty()) turnDist = m.value.replace(" ", "")
+                } else {
+                    if (speedLimitRegex.matches(clean) && camSpd.isEmpty()) {
+                        camSpd = clean
+                    } else {
+                        val m = distRegex.find(clean)
+                        if (m != null && camDist.isEmpty()) camDist = m.value.replace(" ", "")
+                    }
+                }
+            }
+        } else {
+            // Fullscreen TMAP / Naver Map layout zones
+            val mainTurnMaxY = (screenH * 0.165f).toInt()
+            val subTurnMaxY = (screenH * 0.225f).toInt()
+            val camMinY = (screenH * 0.22f).toInt()
+            val camMaxY = (screenH * 0.385f).toInt()
+            val spdMinY = (screenH * 0.34f).toInt()
+            val spdMaxY = (screenH * 0.46f).toInt()
+            val camMaxX = (screenW * 0.35f).toInt()
+            // 창 실제 좌표(winBounds) 기준으로 하단 바를 읽어 내비바/상태바 높이 차이를 피한다
+            val bottomStartY = winBounds.top + (winBounds.height() * 0.83f).toInt()
+            val bottomMaxY = winBounds.bottom
+
+            for (node in nodes) {
+                val y = node.top
+                val x = node.left
+                val clean = node.text.replace("\n", " ").trim()
+                if (clean.isEmpty()) continue
+
+                if (y <= mainTurnMaxY) {
+                    val distMatch = distRegex.find(clean)
+                    if (distMatch != null && !clean.contains("km/h", ignoreCase = true) && turnDist.isEmpty()) {
+                        turnDist = distMatch.value.replace(" ", "")
+                    } else if (road.isEmpty() && isValidRoadLabel(clean)) {
+                        road = clean
+                    }
+                } else if (y <= subTurnMaxY) {
+                    val distMatch = distRegex.find(clean)
+                    if (distMatch != null && !clean.contains("km/h", ignoreCase = true) && dist2.isEmpty()) {
+                        dist2 = distMatch.value.replace(" ", "")
+                    }
+                } else if (y in camMinY..camMaxY && x <= camMaxX) {
+                    if (speedLimitRegex.matches(clean) && camSpd.isEmpty() && camDist.isEmpty()) {
+                        camSpd = clean
+                        camSpdRect = Rect(node.left, node.top, node.right, node.bottom)
+                    } else {
+                        val distMatch = distRegex.find(clean)
+                        if (distMatch != null && camDist.isEmpty() && !clean.contains("km/h", ignoreCase = true)) {
+                            camDist = distMatch.value.replace(" ", "")
+                            camDistRect = Rect(node.left, node.top, node.right, node.bottom)
+                        } else {
+                            val spdVal = clean.toIntOrNull()
+                            if (spdVal != null && spdVal in 0..250 && y >= spdMinY && screenSpd < 0) {
+                                screenSpd = spdVal
+                            }
+                        }
+                    }
+                } else if (y in spdMinY..spdMaxY && x <= camMaxX) {
+                    val spdVal = clean.toIntOrNull()
+                    if (spdVal != null && spdVal in 0..250 && screenSpd < 0) {
+                        screenSpd = spdVal
+                    }
+                }
+            }
+
+            // ---- 하단 바(남은 거리·도착 시각) ----
+            // 하단 바 영역에서 가장 아래쪽에 있는 거리 글자를 남은 거리로 본다.
+            // "도착"/"분"이 있는 줄이 있으면 그 줄(35px 이내)을 우선한다.
+            val bottomCandidates = mutableListOf<Pair<Int, String>>()
+            var arrivalLineY = -1
+            for (i in nodes.indices) {
+                val node = nodes[i]
+                if (node.top !in bottomStartY..bottomMaxY) continue
+                val merged = mergedTextAt(nodes, i).replace("\n", " ").trim()
+                if (merged.isEmpty()) continue
+                if (node.text.contains("도착") || node.text.contains("분")) {
+                    if (arrivalLineY < 0 || node.top < arrivalLineY) arrivalLineY = node.top
+                }
+                val distMatch = distRegex.find(merged)
+                if (distMatch != null && !merged.contains("km/h", ignoreCase = true)) {
+                    bottomCandidates.add(node.top to distMatch.value.replace(" ", ""))
+                }
+                if (eta.isEmpty()) {
+                    val etaMatch = etaRegex.find(merged)
+                    if (etaMatch != null) eta = etaMatch.value.trim()
+                }
+            }
+            if (bottomCandidates.isNotEmpty()) {
+                val picked = if (arrivalLineY >= 0) {
+                    val sameLine = bottomCandidates.filter { abs(it.first - arrivalLineY) <= 35 }
+                    val pool = if (sameLine.isNotEmpty()) sameLine else bottomCandidates
+                    pool.maxByOrNull { it.first }
+                } else {
+                    bottomCandidates.maxByOrNull { it.first }
+                }
+                if (picked != null) remDist = picked.second
+            }
+
+            if (camDist.isNotEmpty() && camSpd.isEmpty()) {
+                camSpd = "!"
+            }
+        }
+
+        val sample = nodes.take(15).joinToString(" | ") { "${it.top}:${it.text}" }
+        BleNaviManager.updateDebugLog("읽은 글씨($appCode): $sample")
+
+        // 안내가 끝났거나 하단 바를 15초 넘게 못 읽으면 보드에 남아 있는 옛 남은 거리를 지운다
+        if (turnDist.isEmpty() && remDist.isEmpty()) {
+            if (emptyBottomSince == 0L) emptyBottomSince = now
+        } else {
+            emptyBottomSince = 0L
+        }
+        if (emptyBottomSince > 0L && (now - emptyBottomSince) > 15000L) {
+            BleNaviManager.clearRemaining(applicationContext)
+        }
+
+        if (turnDist.isEmpty() && camSpd.isEmpty() && camDist.isEmpty() && remDist.isEmpty() && dir == null) {
+            return
+        }
+
+        val resolvedCamRect = camSpdRect ?: camDistRect?.let { dr ->
+            val side = (screenW * 0.210f).toInt().coerceAtLeast(100)
+            val cx = dr.centerX()
+            // 실제 티맵 스샷 실측: 아이콘 중심이 거리 알약 상단(dr.top)보다 side*0.42 위에 있음
+            val cy = (dr.top - (side * 0.42f).toInt()).coerceAtLeast(side / 2)
+            Rect(cx - side / 2, cy - side / 2, cx + side / 2, cy + side / 2)
+        }
+
+        // 화면 캡처(옵션 1)가 자를 위치를 정확히 잡을 수 있게 창 위치와 카메라 표지 위치를 넘긴다
+        try {
+            val isFullScreenNavi = !isPipWindow && winBounds.height() >= (screenH * 0.60f).toInt()
+            ScreenCaptureManager.updateLayout(
+                left = winBounds.left,
+                top = winBounds.top,
+                width = winBounds.width(),
+                height = winBounds.height(),
+                pip = isPipWindow,
+                cameraTextRect = resolvedCamRect,
+                fullForeground = isFullScreenNavi
+            )
+        } catch (t: Throwable) {
+        }
+
+        BleNaviManager.updateFromAccessibility(
+            context = applicationContext,
+            appCode = appCode,
+            dir = dir,
+            dist = turnDist,
+            dist2 = dist2,
+            road = sanitize(road),
+            eta = sanitize(eta),
+            rem = sanitize(remDist),
+            camSpd = camSpd,
+            camDist = camDist,
+            screenSpd = screenSpd
+        )
+    }
+
+    override fun onInterrupt() {}
+
+    /**
+     * "5.2" + "km", "500" + "m" 처럼 숫자와 단위가 다른 노드로 내려오면
+     * 같은 줄(y 차이 25px 이내)의 바로 오른쪽 단위 글자를 붙여서 돌려준다.
+     */
+    private fun mergedTextAt(nodes: List<TextNode>, index: Int): String {
+        val base = nodes[index]
+        val numRegex = Regex("""^\d+(?:\.\d+)?$""")
+        val unitRegex = Regex("""^(?:km|m|Km|M|KM|분|시간)$""")
+        if (!numRegex.matches(base.text)) return base.text
+        var bestIdx = -1
+        var bestDist = Int.MAX_VALUE
+        for (j in nodes.indices) {
+            if (j == index) continue
+            val other = nodes[j]
+            if (!unitRegex.matches(other.text)) continue
+            if (abs(other.top - base.top) > 25) continue
+            if (other.left < base.left) continue
+            val d = other.left - base.left
+            if (d > 200) continue
+            // 중간에 다른 숫자나 글자("분", "3.5" 등)가 끼어 있으면 합치지 않는다
+            val hasBetween = nodes.indices.any { k ->
+                k != index && k != j &&
+                    abs(nodes[k].top - base.top) <= 30 &&
+                    nodes[k].left > base.left && nodes[k].left < other.left
+            }
+            if (!hasBetween && d < bestDist) {
+                bestDist = d
+                bestIdx = j
+            }
+        }
+        return if (bestIdx >= 0) base.text + nodes[bestIdx].text else base.text
+    }
+
+    private fun mergeSplitUnits(raw: List<TextNode>): List<TextNode> {
+        val out = mutableListOf<TextNode>()
+        val used = BooleanArray(raw.size)
+        val numRegex = Regex("""^\d+(?:\.\d+)?$""")
+        val unitRegex = Regex("""^(?:km|m|Km|M|KM|분|시간)$""")
+        for (i in raw.indices) {
+            if (used[i]) continue
+            val cur = raw[i]
+            if (numRegex.matches(cur.text)) {
+                var bestJ = -1
+                var bestDist = Int.MAX_VALUE
+                for (j in raw.indices) {
+                    if (i == j || used[j]) continue
+                    val nxt = raw[j]
+                    if (unitRegex.matches(nxt.text) &&
+                        abs(cur.top - nxt.top) <= 90 &&
+                        nxt.left >= cur.left &&
+                        (nxt.left - cur.left) <= 220
+                    ) {
+                        // cur과 nxt 사이에 다른 노드가 있으면("6" ... "분" "3.5" "km") 건너뛴다
+                        val hasBetween = raw.indices.any { k ->
+                            k != i && k != j && !used[k] &&
+                                abs(raw[k].top - cur.top) <= 60 &&
+                                raw[k].left > cur.left && raw[k].left < nxt.left
+                        }
+                        val d = nxt.left - cur.left
+                        if (!hasBetween && d < bestDist) {
+                            bestDist = d
+                            bestJ = j
+                        }
+                    }
+                }
+                if (bestJ >= 0) {
+                    val nxt = raw[bestJ]
+                    out.add(TextNode(cur.top, cur.left, cur.text + nxt.text, nxt.right, nxt.bottom))
+                    used[i] = true
+                    used[bestJ] = true
+                    continue
+                }
+            }
+            used[i] = true
+            out.add(cur)
+        }
+        return out
+    }
+
+    private fun isValidRoadLabel(clean: String): Boolean {
+        if (clean.length !in 2..20) return false
+        if (clean.all { it.isDigit() || it == '.' || it == ',' }) return false
+        if (clean.all { it.isLetter() && it.code < 128 }) return false
+        val ignore = listOf("신호과속", "구간단속", "이동식", "고정식", "안내 중")
+        if (ignore.any { clean == it }) return false
+        return true
+    }
+
+    private fun collectTextNodes(node: AccessibilityNodeInfo, out: MutableList<TextNode>) {
+        val text = node.text?.toString()?.trim().orEmpty()
+        val desc = node.contentDescription?.toString()?.trim().orEmpty()
+        val rect = Rect()
+        node.getBoundsInScreen(rect)
+
+        if (text.isNotEmpty()) {
+            out.add(TextNode(rect.top, rect.left, text, rect.right, rect.bottom))
+        } else if (desc.isNotEmpty()) {
+            out.add(TextNode(rect.top, rect.left, desc, rect.right, rect.bottom))
+        }
+
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            collectTextNodes(child, out)
+            child.recycle()
+        }
+    }
+
+    private fun detectDirectionOrNull(txt: String): String? {
+        return when {
+            txt.contains("유턴") || txt.contains("U턴") -> "UTURN"
+            txt.contains("회전교차로") -> "ROUNDABOUT"
+            txt.contains("왼쪽 방향") || txt.contains("좌측") -> "SLIGHT_LEFT"
+            txt.contains("오른쪽 방향") || txt.contains("우측") -> "SLIGHT_RIGHT"
+            txt.contains("좌회전") -> "LEFT"
+            txt.contains("우회전") -> "RIGHT"
+            txt.contains("직진") -> "STRAIGHT"
+            txt.contains("목적지 부근") || txt.contains("목적지 도착") || txt.contains("도착했습니다") -> "ARRIVE"
+            else -> null
+        }
+    }
+
+    private fun sanitize(s: String): String {
+        return s.replace("|", " ").replace("\n", " ").trim()
+    }
+}

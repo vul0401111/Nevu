@@ -1,0 +1,3 @@
+<resources>
+    <string name="acc_service_desc">티맵과 네이버지도 화면의 교차로 거리, 과속카메라, 남은 거리를 읽어 ESP32 내비 HUD로 전송합니다.</string>
+</resources>
