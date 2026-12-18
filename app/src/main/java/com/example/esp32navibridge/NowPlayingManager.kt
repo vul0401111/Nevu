@@ -162,8 +162,7 @@ object NowPlayingManager {
             BleNaviManager.sendMedia(app, title, artist, playing, posSec, durSec)
         }
 
-        // ---- 앨범 커버 (곡마다 한 번) ----
-        sendArtIfReady()
+        // ---- 앨범 커버 전송 생략 (사용자 요청: 빠른 반응 우선) ----
 
         // ---- 가사 (BLE·렌더 지연 보정 위해 LYRIC_LEAD_MS만큼 먼저 띄운다) ----
         val line = lyricAt(posMs + LYRIC_LEAD_MS).take(LYRIC_MAX_CHARS)
