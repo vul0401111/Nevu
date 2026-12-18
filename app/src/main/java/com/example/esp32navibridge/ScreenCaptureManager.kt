@@ -69,7 +69,7 @@ object ScreenCaptureManager {
     private const val PIP_CY = 0.20f
     private const val PIP_SIDE = 0.38f
 
-    private const val SAMPLE_PERIOD_MS = 250L
+    private const val SAMPLE_PERIOD_MS = 500L
     private const val LAYOUT_FRESH_MS = 20000L
     // 미니맵 전송 간격 (0.25초 틱 기준 8틱 = 2.0초). BLE 대역폭을 글자에 양보한다
     private const val MINIMAP_EVERY_TICKS = 8
