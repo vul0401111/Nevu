@@ -295,7 +295,8 @@ object NowPlayingManager {
     }
 
     private fun cleanTitle(s: String): String {
-        return s.replace(Regex("\\s*[\\(\\[](?:feat\\.?|ft\\.?|with|prod\\.?|inst\\.?|ver\\.?)[^\\)\\]]*[\\)\\]]", RegexOption.IGNORE_CASE), "")
+        return s.replace(Regex("\\s*[\\(\\[](?:feat\\.?|ft\\.?|with|prod\\.?|inst\\.?|ver\\.?|remaster(?:ed)?|official|live)[^\\)\\]]*[\\)\\]]", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\s+-\\s+.*$"), "")
             .trim()
     }
 
@@ -309,6 +310,8 @@ object NowPlayingManager {
 
     private fun fetchLyrics(title: String, artist: String, durationSec: Int): List<Pair<Long, String>> {
         val cTitle = cleanTitle(title).ifEmpty { title }
+        val noParenTitle = cTitle.replace(Regex("\\s*\\([^)]*\\)"), "").trim()
+        val parenSubTitle = Regex("\\(([^)]{2,})\\)").find(cTitle)?.groupValues?.getOrNull(1)?.trim().orEmpty()
         val cArtist = mainArtist(artist).ifEmpty { artist }
 
         val encArtist = URLEncoder.encode(artist, "UTF-8")
@@ -327,6 +330,13 @@ object NowPlayingManager {
             urls.add("https://lrclib.net/api/search?q=$encQ1")
         }
         urls.add("https://lrclib.net/api/search?q=$encQ2")
+        if (noParenTitle.isNotEmpty() && noParenTitle != cTitle) {
+            urls.add("https://lrclib.net/api/search?q=" + URLEncoder.encode("$noParenTitle $cArtist".trim(), "UTF-8"))
+            urls.add("https://lrclib.net/api/search?q=" + URLEncoder.encode(noParenTitle, "UTF-8"))
+        }
+        if (parenSubTitle.isNotEmpty()) {
+            urls.add("https://lrclib.net/api/search?q=" + URLEncoder.encode("$parenSubTitle $cArtist".trim(), "UTF-8"))
+        }
 
         for (u in urls) {
             val body = httpGet(u) ?: continue

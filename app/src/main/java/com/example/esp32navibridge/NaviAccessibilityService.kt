@@ -128,8 +128,19 @@ class NaviAccessibilityService : AccessibilityService() {
         var eta = ""
         var screenSpd = -1
 
-        val allText = nodes.joinToString(" ") { it.text }
-        val dir = detectDirectionOrNull(allText)
+        val sortedNodes = nodes.sortedBy { it.top }
+        val bannerMaxY = if (isPipWindow) winBounds.top + winBounds.height() / 2 else (screenH * 0.22f).toInt()
+        var dir: String? = null
+        for (n in sortedNodes) {
+            if (n.top <= bannerMaxY) {
+                dir = detectDirectionOrNull(n.text)
+                if (dir != null) break
+            }
+        }
+        if (dir == null) {
+            val allText = sortedNodes.joinToString(" ") { it.text }
+            dir = detectDirectionOrNull(allText)
+        }
 
         val distRegex = Regex("""(\d+(?:\.\d+)?\s*(?:km|m|Km|M|KM))""")
         val speedLimitRegex = Regex("""^(30|40|50|60|70|80|90|100|110)$""")
@@ -411,17 +422,31 @@ class NaviAccessibilityService : AccessibilityService() {
     }
 
     private fun detectDirectionOrNull(txt: String): String? {
-        return when {
-            txt.contains("유턴") || txt.contains("U턴") -> "UTURN"
-            txt.contains("회전교차로") -> "ROUNDABOUT"
-            txt.contains("왼쪽 방향") || txt.contains("좌측") -> "SLIGHT_LEFT"
-            txt.contains("오른쪽 방향") || txt.contains("우측") -> "SLIGHT_RIGHT"
-            txt.contains("좌회전") -> "LEFT"
-            txt.contains("우회전") -> "RIGHT"
-            txt.contains("직진") -> "STRAIGHT"
-            txt.contains("목적지 부근") || txt.contains("목적지 도착") || txt.contains("도착했습니다") -> "ARRIVE"
-            else -> null
+        val candidates = listOf(
+            "유턴" to "UTURN",
+            "U턴" to "UTURN",
+            "회전교차로" to "ROUNDABOUT",
+            "좌회전" to "LEFT",
+            "우회전" to "RIGHT",
+            "왼쪽 방향" to "SLIGHT_LEFT",
+            "좌측" to "SLIGHT_LEFT",
+            "오른쪽 방향" to "SLIGHT_RIGHT",
+            "우측" to "SLIGHT_RIGHT",
+            "직진" to "STRAIGHT",
+            "목적지 부근" to "ARRIVE",
+            "목적지 도착" to "ARRIVE",
+            "도착했습니다" to "ARRIVE"
+        )
+        var bestIdx = Int.MAX_VALUE
+        var bestDir: String? = null
+        for ((kw, code) in candidates) {
+            val idx = txt.indexOf(kw)
+            if (idx >= 0 && idx < bestIdx) {
+                bestIdx = idx
+                bestDir = code
+            }
         }
+        return bestDir
     }
 
     private fun sanitize(s: String): String {
