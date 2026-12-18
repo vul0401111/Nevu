@@ -351,7 +351,7 @@ object ScreenCaptureManager {
         if ((System.currentTimeMillis() - layoutAtMs) > 2500L) return
         if (!BleNaviManager.isNaviOnScreen()) return
         if (!BleNaviManager.isEspConnected()) return
-        if (BleNaviManager.txBacklog() > 30) return
+        if (BleNaviManager.txBacklog() > 15) return
         val reader = imageReader ?: return
 
         // 20초에 한 번은 같은 그림이라도 다시 보낸다 (블루투스에서 한 장 놓쳤을 때 복구용)

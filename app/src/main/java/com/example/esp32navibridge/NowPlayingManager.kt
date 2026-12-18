@@ -41,7 +41,8 @@ object NowPlayingManager {
     private var sessionManager: MediaSessionManager? = null
     private var handler: Handler? = null
     private val main = Handler(Looper.getMainLooper())
-    private val executor = Executors.newSingleThreadExecutor()
+    private val artExecutor = Executors.newSingleThreadExecutor()
+    private val lyricExecutor = Executors.newSingleThreadExecutor()
 
     private var controller: MediaController? = null
 
@@ -238,7 +239,7 @@ object NowPlayingManager {
         }
         artHandledForTrack = true
         val label = lastTrackLabel
-        executor.execute {
+        artExecutor.execute {
             try {
                 val rgb565 = toRgb565Le(art, COVER_SIZE)
                 BleNaviManager.sendIcon(app, "IMGB", rgb565)
@@ -277,7 +278,7 @@ object NowPlayingManager {
         lyricRequestKey = key
         lyricLines = emptyList()
         lastLyric = null
-        executor.execute {
+        lyricExecutor.execute {
             val parsed = try {
                 fetchLyrics(title, artist, durationSec)
             } catch (t: Throwable) {
@@ -439,8 +440,8 @@ object NowPlayingManager {
             return null
         }
         return try {
-            conn.connectTimeout = 6000
-            conn.readTimeout = 6000
+            conn.connectTimeout = 2000
+            conn.readTimeout = 2000
             conn.setRequestProperty("User-Agent", "Esp32NaviBridge/1.1 (Android HUD bridge)")
             conn.setRequestProperty("Accept", "application/json")
             if (conn.responseCode != 200) null

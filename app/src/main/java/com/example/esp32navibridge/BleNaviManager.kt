@@ -678,8 +678,8 @@ object BleNaviManager {
             synchronized(queueLock) { writeQueue.addFirst(next) }
         }
         val waitMs = if (ok) {
-            if (next.tag == TEXT_TAG || next.tag == MEDIA_TAG || next.tag == LYRIC_TAG) 4L else 8L
-        } else 40L
+            if (next.tag == TEXT_TAG || next.tag == MEDIA_TAG || next.tag == LYRIC_TAG) 12L else 22L
+        } else 50L
         handler.postDelayed({
             writing = false
             drain()
