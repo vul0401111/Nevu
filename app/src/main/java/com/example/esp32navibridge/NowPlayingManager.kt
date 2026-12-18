@@ -83,6 +83,7 @@ object NowPlayingManager {
         // 다시 붙으면 지금 상태를 한 번 더 보낸다
         lastMediaPacket = ""
         lastLyric = null
+        artHandledForTrack = false
     }
 
     /** 알림의 큰 아이콘을 앨범 커버 대신 쓸 수 있게 보관한다 (멜론 알림). */
@@ -107,7 +108,7 @@ object NowPlayingManager {
     private fun tick() {
         val app = appContext ?: return
         val now = SystemClock.elapsedRealtime()
-        if (controller == null && now - lastScanMs > 3000L) {
+        if (now - lastScanMs > 3000L) {
             lastScanMs = now
             refreshSessions()
         }
@@ -462,6 +463,7 @@ object NowPlayingManager {
 
     private fun sendKey(keyCode: Int) {
         main.post {
+            if (controller == null) refreshSessions()
             val c = controller ?: return@post
             try {
                 when (keyCode) {
