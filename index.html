@@ -1,0 +1,1772 @@
+<!DOCTYPE html>
+<html lang="ko" data-wide>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>알바 근태관리</title>
+<style>
+:root {
+  --ground: #F6F7F9;
+  --card: #FFFFFF;
+  --fill: #F1F3F5;
+  --text: #111214;
+  --quiet: #6B7078;
+  --faint: #9AA0A8;
+  --key: #111214;
+  --on-key: #FFFFFF;
+  --green: #16A34A;
+  --green-bg: rgb(22 163 74 / .11);
+  --red: #DC2626;
+  --red-bg: rgb(220 38 38 / .10);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ground: #101114;
+    --card: #1B1D22;
+    --fill: rgb(255 255 255 / .07);
+    --text: #F4F5F7;
+    --quiet: #B6BAC4;
+    --faint: #7E8490;
+    --key: #F4F5F7;
+    --on-key: #111214;
+    --green: #4ADE80;
+    --green-bg: rgb(74 222 128 / .14);
+    --red: #F87171;
+    --red-bg: rgb(248 113 113 / .14);
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--text);
+  font-family: Pretendard, -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+  -webkit-tap-highlight-color: transparent;
+}
+.wrap {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 18px 16px calc(32px + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 2px;
+}
+.title-col h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.now-line {
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--quiet);
+}
+.month-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--card);
+  padding: 4px;
+  border-radius: 999px;
+}
+.month-nav button {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.month-nav button:active { transform: scale(.94); background: var(--fill); }
+.month-label {
+  font-size: 14px;
+  font-weight: 600;
+  padding: 0 6px;
+  min-width: 84px;
+  text-align: center;
+}
+
+.top-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 6px;
+  background: var(--card);
+  padding: 5px;
+  border-radius: 16px;
+}
+.top-tab {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--quiet);
+  height: 40px;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  font-family: inherit;
+}
+.top-tab.active {
+  background: var(--key);
+  color: var(--on-key);
+}
+.pay-summary {
+  background: var(--fill);
+  border-radius: 14px;
+  padding: 16px;
+  margin-bottom: 12px;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+.pay-summary .lbl { font-size: 13px; font-weight: 600; color: var(--quiet); }
+.pay-summary .val { font-size: 24px; font-weight: 800; letter-spacing: -0.02em; }
+.pay-card {
+  background: var(--fill);
+  border-radius: 14px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.pay-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.pay-wage-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--quiet);
+}
+.pay-wage-row input {
+  appearance: none;
+  border: none;
+  background: var(--card);
+  color: var(--text);
+  width: 108px;
+  height: 36px;
+  border-radius: 10px;
+  padding: 0 10px;
+  font-size: 14px;
+  font-weight: 700;
+  text-align: right;
+  font-family: inherit;
+}
+.pay-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 13px;
+}
+.pay-line {
+  display: flex;
+  justify-content: space-between;
+  color: var(--quiet);
+}
+.pay-line.net {
+  margin-top: 4px;
+  padding-top: 6px;
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--text);
+}
+.memo-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.memo-form textarea {
+  appearance: none;
+  border: none;
+  background: var(--fill);
+  color: var(--text);
+  border-radius: 14px;
+  padding: 12px 14px;
+  font-size: 15px;
+  font-family: inherit;
+  min-height: 84px;
+  resize: vertical;
+  line-height: 1.45;
+}
+.memo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.memo-item {
+  background: var(--fill);
+  border-radius: 14px;
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.memo-item.done .memo-body {
+  text-decoration: line-through;
+  color: var(--quiet);
+}
+.memo-body {
+  font-size: 15px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.memo-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--quiet);
+}
+.memo-btns {
+  display: flex;
+  gap: 6px;
+}
+.memo-btns button {
+  appearance: none;
+  border: none;
+  background: var(--card);
+  color: var(--text);
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 9px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.card {
+  background: var(--card);
+  border-radius: 20px;
+  padding: 16px;
+}
+.card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.card-head h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+}
+.sub-btn {
+  appearance: none;
+  border: none;
+  background: var(--fill);
+  color: var(--text);
+  height: 36px;
+  padding: 0 13px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.sub-btn:active { transform: scale(.97); }
+
+.add-row {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.add-row input {
+  appearance: none;
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  border: none;
+  background: var(--fill);
+  color: var(--text);
+  border-radius: 12px;
+  padding: 0 14px;
+  font-size: 15px;
+  font-family: inherit;
+  outline: none;
+}
+.add-row input:focus { box-shadow: 0 0 0 2px var(--key); }
+.add-row button {
+  appearance: none;
+  border: none;
+  background: var(--key);
+  color: var(--on-key);
+  height: 44px;
+  padding: 0 18px;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.worker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.worker-row {
+  background: var(--fill);
+  border-radius: 14px;
+  padding: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+}
+.worker-row.selected {
+  box-shadow: 0 0 0 2px var(--key) inset;
+}
+.worker-info { min-width: 0; flex: 1; }
+.worker-top { display: flex; align-items: center; gap: 8px; }
+.worker-name { font-size: 16px; font-weight: 700; }
+.status-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 999px;
+}
+.status-tag.on { color: var(--green); background: var(--green-bg); }
+.status-tag.off { color: var(--quiet); background: rgb(128 128 128 / .10); }
+.dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.worker-hours {
+  margin-top: 6px;
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+.worker-hours span {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--quiet);
+  margin-left: 6px;
+}
+.punch-btn {
+  appearance: none;
+  border: none;
+  min-width: 84px;
+  height: 46px;
+  padding: 0 16px;
+  border-radius: 12px;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.punch-btn:active { transform: scale(.96); }
+.punch-btn.in { background: var(--key); color: var(--on-key); }
+.punch-btn.out { background: var(--red); color: #FFFFFF; }
+
+.filter-chips {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  margin-bottom: 10px;
+}
+.chip {
+  appearance: none;
+  border: none;
+  background: var(--fill);
+  color: var(--quiet);
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.chip.active { background: var(--key); color: var(--on-key); }
+
+/* Calendar */
+.cal-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--quiet);
+  margin-bottom: 6px;
+}
+.cal-weekdays .sun { color: var(--red); }
+.cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  margin-bottom: 14px;
+}
+.cal-cell {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  min-width: 0;
+  min-height: 54px;
+  border-radius: 12px;
+  padding: 6px 2px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 4px;
+  cursor: pointer;
+  font-family: inherit;
+}
+.cal-cell.has-data { background: var(--fill); }
+.cal-cell.today .cal-num {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.cal-cell.selected {
+  background: var(--key);
+  color: var(--on-key);
+}
+.cal-cell.selected .cal-badge {
+  color: var(--on-key);
+  opacity: .88;
+}
+.cal-cell.sun:not(.selected) .cal-num { color: var(--red); }
+.cal-num {
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.cal-badge {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--green);
+  line-height: 1.15;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.day-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--quiet);
+}
+.log-list { display: flex; flex-direction: column; gap: 8px; }
+.log-row {
+  background: var(--fill);
+  border-radius: 12px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.log-top-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.log-main { min-width: 0; flex: 1; }
+.log-top { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 700; }
+.log-sub { margin-top: 3px; font-size: 13px; color: var(--quiet); }
+.log-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.log-dur { font-size: 14px; font-weight: 700; }
+.icon-btn {
+  appearance: none;
+  border: none;
+  background: var(--card);
+  color: var(--quiet);
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.icon-btn.danger { color: var(--red); }
+.edit-box {
+  padding-top: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.edit-box input {
+  appearance: none;
+  border: none;
+  background: var(--card);
+  color: var(--text);
+  height: 38px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-family: inherit;
+}
+.edit-box select {
+  appearance: none;
+  border: none;
+  background: var(--card);
+  color: var(--text);
+  height: 38px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-family: inherit;
+}
+.manual-box {
+  background: var(--fill);
+  border-radius: 14px;
+  padding: 12px;
+  margin-bottom: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: stretch;
+}
+.manual-box select,
+.manual-box input {
+  appearance: none;
+  border: none;
+  background: var(--card);
+  color: var(--text);
+  height: 42px;
+  padding: 0 12px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-family: inherit;
+  font-weight: 600;
+}
+.manual-box .w-sel { width: 100%; font-weight: 700; }
+.manual-box .row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.manual-box .row-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--quiet);
+  margin-right: 2px;
+}
+.manual-box .row select { flex: 1; min-width: 96px; }
+.mini-cal {
+  background: var(--card);
+  border-radius: 12px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.mini-cal-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.mini-cal-nav .m-label {
+  font-size: 14px;
+  font-weight: 700;
+  text-align: center;
+}
+.mini-cal-nav button {
+  appearance: none;
+  border: none;
+  background: var(--fill);
+  color: var(--text);
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  font-size: 17px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.mini-cal-nav button:active { transform: scale(.94); }
+.mini-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  text-align: center;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--quiet);
+}
+.mini-weekdays .sun { color: var(--red); }
+.mini-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+.mini-cell {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  min-width: 0;
+  height: 42px;
+  padding: 0;
+  border-radius: 10px;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  cursor: pointer;
+}
+.mini-cell.sun:not(.pick) { color: var(--red); }
+.mini-cell.today { box-shadow: inset 0 0 0 1.5px var(--faint); }
+.mini-cell.has-data::after {
+  content: '';
+  position: absolute;
+  bottom: 5px;
+  left: 50%;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  border-radius: 50%;
+  background: var(--green);
+}
+.mini-cell.pick {
+  background: var(--key);
+  color: var(--on-key);
+  font-weight: 800;
+}
+.mini-cell.pick.has-data::after { background: var(--on-key); }
+.mini-cell:active { transform: scale(.92); }
+.pick-summary {
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.45;
+}
+.pick-summary.empty-pick { color: var(--quiet); font-weight: 600; }
+.pick-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.pick-actions button {
+  appearance: none;
+  border: none;
+  background: var(--card);
+  color: var(--text);
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  font-family: inherit;
+}
+.pick-actions button:active { transform: scale(.96); }
+.pick-actions button:disabled { opacity: .4; }
+.preset-row .sub-btn { height: 38px; padding: 0 12px; font-size: 13px; }
+.sub-btn:disabled { opacity: .45; }
+.save-all-btn {
+  flex: 1;
+  height: 46px;
+  border-radius: 12px;
+  font-size: 15px;
+  font-weight: 800;
+  background: var(--key);
+  color: var(--on-key);
+}
+.empty { text-align: center; padding: 20px 8px; color: var(--quiet); font-size: 14px; }
+.worker-manage { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="title-col">
+      <h1>알바 근태관리</h1>
+      <div class="now-line" id="nowLine">-</div>
+    </div>
+    <div class="month-nav">
+      <button type="button" id="prevMonth" aria-label="이전 달">‹</button>
+      <div class="month-label" id="monthLabel">-</div>
+      <button type="button" id="nextMonth" aria-label="다음 달">›</button>
+    </div>
+  </header>
+
+  <div class="top-tabs">
+    <button type="button" class="top-tab active" id="tabAttend">출퇴근 · 달력</button>
+    <button type="button" class="top-tab" id="tabPay">정산 · 3.3%</button>
+  </div>
+
+  <div id="attendView" style="display:flex;flex-direction:column;gap:14px;">
+
+  <section class="card">
+    <div class="card-head">
+      <h2>알바생 출퇴근 · 총 근무시간</h2>
+      <button type="button" class="sub-btn" id="toggleAddBtn">+ 알바생 추가</button>
+    </div>
+    <div class="add-row" id="addBox" style="display:none">
+      <input type="text" id="newWorkerName" placeholder="알바생 이름 입력 (예: 김민수)" maxlength="20">
+      <button type="button" id="addWorkerBtn">추가</button>
+    </div>
+    <div class="worker-list" id="workerList"></div>
+    <div class="worker-manage" id="workerManage" style="display:none"></div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>근무 달력</h2>
+      <button type="button" class="sub-btn" id="showAllMonthBtn" style="display:none">이번 달 전체 보기</button>
+    </div>
+    <div class="filter-chips" id="filterChips"></div>
+    <div class="cal-weekdays">
+      <div class="sun">일</div><div>월</div><div>화</div><div>수</div><div>목</div><div>금</div><div>토</div>
+    </div>
+    <div class="cal-grid" id="calGrid"></div>
+    <div class="day-head" id="dayHead"></div>
+    <div class="manual-box" id="manualBox" style="display:none"></div>
+    <div class="log-list" id="logList"></div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>오늘 메모</h2>
+      <span id="dailyResetBadge" style="font-size:12px;color:var(--quiet);font-weight:600;">매일 00시 초기화</span>
+    </div>
+    <div class="memo-form">
+      <textarea id="dailyInput" placeholder="오늘만 볼 메모나 할 일을 적어 두세요 (밤 12시 지나면 자동 삭제)"></textarea>
+      <div style="display:flex;justify-content:flex-end;">
+        <button type="button" class="btn-add" id="addDailyBtn" style="height:40px;padding:0 18px;">등록</button>
+      </div>
+    </div>
+    <div class="memo-list" id="dailyList"></div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>전달사항 메모장</h2>
+    </div>
+    <div class="memo-form">
+      <textarea id="memoInput" placeholder="예: 마감 시 냉장고 문 꼭 닫기, 내일 오픈 10분 일찍"></textarea>
+      <div style="display:flex;justify-content:flex-end;">
+        <button type="button" class="btn-add" id="addMemoBtn" style="height:40px;padding:0 18px;">등록</button>
+      </div>
+    </div>
+    <div class="memo-list" id="memoList"></div>
+  </section>
+  </div>
+
+  <div id="payView" style="display:none;flex-direction:column;gap:14px;">
+    <section class="card">
+      <div class="card-head">
+        <h2>알바생별 총 근무시간 · 3.3% 정산</h2>
+      </div>
+      <div class="pay-summary">
+        <span class="lbl" id="paySummaryLabel">이번 달 실지급 합계</span>
+        <span class="val" id="paySummaryTotal">0원</span>
+      </div>
+      <div class="worker-list" id="payList"></div>
+    </section>
+  </div>
+
+</div>
+
+<script>
+(function() {
+  const WORKER_PREFIX = 'worker:';
+  const SHIFT_PREFIX = 'shift:';
+  const MEMO_PREFIX = 'memo:';
+  const DAILY_PREFIX = 'daily:';
+
+  let workers = [];
+  let shifts = [];
+  let memos = [];
+  let dailyMemos = [];
+  let selectedWorkerId = 'all';
+  let editingShiftId = null;
+  let confirmDeleteWorkerId = null;
+  let confirmDeleteShiftId = null;
+
+  const now0 = new Date();
+  let viewYear = now0.getFullYear();
+  let viewMonth = now0.getMonth();
+  let activeTab = 'attend';
+  let selectedDay = now0.getDate(); // null = whole month
+  let addingDayRecord = false;
+  let pickDates = new Set();
+  let pickYear = viewYear;
+  let pickMonth = viewMonth;
+  let pickWorkerId = '';
+  let pickStartH = 9;
+  let pickEndH = 18;
+  let pickEndOpen = false;
+
+  function uid() {
+    return Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  }
+
+  function todayKey() {
+    const t = new Date();
+    return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0');
+  }
+
+  function dateKeyOf(y, m, d) {
+    return y + '-' + String(m + 1).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+  }
+
+  function openAddForm() {
+    pickYear = viewYear;
+    pickMonth = viewMonth;
+    pickDates = new Set([dateKeyOf(viewYear, viewMonth, selectedDay)]);
+    pickWorkerId = workers.some(w => w.id === selectedWorkerId) ? selectedWorkerId : (workers[0] ? workers[0].id : '');
+    pickStartH = 9;
+    pickEndH = 18;
+    pickEndOpen = false;
+  }
+
+  function loadAll() {
+    workers = [];
+    shifts = [];
+    memos = [];
+    dailyMemos = [];
+    const tk = todayKey();
+    const expiredDailyKeys = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k) continue;
+      try {
+        if (k.startsWith(WORKER_PREFIX)) workers.push(JSON.parse(localStorage.getItem(k)));
+        else if (k.startsWith(SHIFT_PREFIX)) shifts.push(JSON.parse(localStorage.getItem(k)));
+        else if (k.startsWith(MEMO_PREFIX)) memos.push(JSON.parse(localStorage.getItem(k)));
+        else if (k.startsWith(DAILY_PREFIX)) {
+          const dm = JSON.parse(localStorage.getItem(k));
+          if (dm && dm.dayKey === tk) dailyMemos.push(dm);
+          else expiredDailyKeys.push(k);
+        }
+      } catch (e) {}
+    }
+    expiredDailyKeys.forEach(k => localStorage.removeItem(k));
+    dailyMemos.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    if (workers.length === 0 && shifts.length === 0) {
+      const w1 = { id: 'w1', name: '알바생 1', wage: 10320, createdAt: Date.now() };
+      const w2 = { id: 'w2', name: '알바생 2', wage: 10320, createdAt: Date.now() + 1 };
+      localStorage.setItem(WORKER_PREFIX + w1.id, JSON.stringify(w1));
+      localStorage.setItem(WORKER_PREFIX + w2.id, JSON.stringify(w2));
+      workers.push(w1, w2);
+    }
+    workers.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+    shifts.sort((a, b) => b.start - a.start);
+    memos.sort((a, b) => (Number(!!a.done) - Number(!!b.done)) || (b.createdAt - a.createdAt));
+  }
+
+  function saveWorker(w) { localStorage.setItem(WORKER_PREFIX + w.id, JSON.stringify(w)); }
+  function deleteWorker(id) {
+    localStorage.removeItem(WORKER_PREFIX + id);
+    shifts.filter(s => s.workerId === id).forEach(s => localStorage.removeItem(SHIFT_PREFIX + s.id));
+    workers = workers.filter(w => w.id !== id);
+    shifts = shifts.filter(s => s.workerId !== id);
+    if (selectedWorkerId === id) selectedWorkerId = 'all';
+    confirmDeleteWorkerId = null;
+  }
+  function saveShift(s) { localStorage.setItem(SHIFT_PREFIX + s.id, JSON.stringify(s)); }
+  function deleteShift(id) {
+    localStorage.removeItem(SHIFT_PREFIX + id);
+    shifts = shifts.filter(s => s.id !== id);
+    confirmDeleteShiftId = null;
+    if (editingShiftId === id) editingShiftId = null;
+  }
+
+  function formatDuration(ms) {
+    const totalMin = Math.max(0, Math.floor(ms / 60000));
+    const h = Math.floor(totalMin / 60);
+    const m = totalMin % 60;
+    if (h === 0) return m + '분';
+    if (m === 0) return h + '시간';
+    return h + '시간 ' + m + '분';
+  }
+  function formatCompactHours(ms) {
+    const h = ms / 3600000;
+    if (h < 0.1) return Math.max(1, Math.floor(ms / 60000)) + 'm';
+    return (Math.round(h * 10) / 10) + 'h';
+  }
+  function formatHM(ts) {
+    const d = new Date(ts);
+    return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  }
+  function formatDateShort(ts) {
+    const d = new Date(ts);
+    const days = ['일', '월', '화', '수', '목', '금', '토'];
+    return (d.getMonth() + 1) + '/' + d.getDate() + ' (' + days[d.getDay()] + ')';
+  }
+  function inViewMonth(ts) {
+    const d = new Date(ts);
+    return d.getFullYear() === viewYear && d.getMonth() === viewMonth;
+  }
+  function getOpenShift(workerId) {
+    return shifts.find(s => s.workerId === workerId && !s.end);
+  }
+  function punch(workerId) {
+    const open = getOpenShift(workerId);
+    const now = Date.now();
+    if (open) {
+      open.end = now;
+      saveShift(open);
+    } else {
+      const s = { id: uid(), workerId, start: now, end: null };
+      shifts.unshift(s);
+      saveShift(s);
+    }
+    const d = new Date(now);
+    viewYear = d.getFullYear();
+    viewMonth = d.getMonth();
+    selectedDay = d.getDate();
+    addingDayRecord = false;
+    pickDates = new Set();
+    render();
+  }
+
+  function updateNowLine() {
+    const d = new Date();
+    const days = ['일', '월', '화', '수', '목', '금', '토'];
+    document.getElementById('nowLine').textContent =
+      (d.getMonth() + 1) + '월 ' + d.getDate() + '일 (' + days[d.getDay()] + ') ' +
+      String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  }
+
+  function render() {
+    updateNowLine();
+    document.getElementById('monthLabel').textContent = viewYear + '년 ' + (viewMonth + 1) + '월';
+
+    const now = Date.now();
+    const workerList = document.getElementById('workerList');
+    workerList.innerHTML = '';
+
+    if (workers.length === 0) {
+      workerList.innerHTML = '<div class="empty">등록된 알바생이 없어요. 위에서 추가해 주세요.</div>';
+    }
+
+    workers.forEach(w => {
+      const open = getOpenShift(w.id);
+      const monthShifts = shifts.filter(s => s.workerId === w.id && inViewMonth(s.start));
+      let totalMs = 0;
+      monthShifts.forEach(s => { totalMs += ((s.end || now) - s.start); });
+
+      const row = document.createElement('div');
+      row.className = 'worker-row' + (selectedWorkerId === w.id ? ' selected' : '');
+      row.onclick = (e) => {
+        if (e.target.closest('button')) return;
+        selectedWorkerId = (selectedWorkerId === w.id) ? 'all' : w.id;
+        confirmDeleteWorkerId = null;
+        render();
+      };
+
+      const info = document.createElement('div');
+      info.className = 'worker-info';
+      const statusHtml = open
+        ? '<span class="status-tag on"><span class="dot"></span>근무 중 · ' + formatDuration(now - open.start) + '</span>'
+        : '<span class="status-tag off"><span class="dot"></span>미출근</span>';
+
+      info.innerHTML =
+        '<div class="worker-top"><span class="worker-name"></span>' + statusHtml + '</div>' +
+        '<div class="worker-hours">' + formatDuration(totalMs) + '<span>' + monthShifts.length + '회 출근</span></div>';
+      info.querySelector('.worker-name').textContent = w.name;
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'punch-btn ' + (open ? 'out' : 'in');
+      btn.textContent = open ? '퇴근' : '출근';
+      btn.onclick = () => punch(w.id);
+
+      row.append(info, btn);
+      workerList.appendChild(row);
+    });
+
+    // Manage bar
+    const manage = document.getElementById('workerManage');
+    const selW = workers.find(w => w.id === selectedWorkerId);
+    if (selW) {
+      manage.style.display = 'flex';
+      manage.innerHTML = '';
+      if (confirmDeleteWorkerId === selW.id) {
+        const span = document.createElement('span');
+        span.style.cssText = 'font-size:13px;color:var(--quiet);align-self:center;margin-right:auto;';
+        span.textContent = selW.name + ' 삭제할까요? (기록 포함)';
+        const cancelB = document.createElement('button');
+        cancelB.className = 'sub-btn';
+        cancelB.textContent = '취소';
+        cancelB.onclick = () => { confirmDeleteWorkerId = null; render(); };
+        const delB = document.createElement('button');
+        delB.className = 'sub-btn';
+        delB.style.color = 'var(--red)';
+        delB.textContent = '삭제 확인';
+        delB.onclick = () => { deleteWorker(selW.id); render(); };
+        manage.append(span, cancelB, delB);
+      } else {
+        const delB = document.createElement('button');
+        delB.className = 'sub-btn';
+        delB.style.color = 'var(--red)';
+        delB.textContent = selW.name + ' 삭제';
+        delB.onclick = () => { confirmDeleteWorkerId = selW.id; render(); };
+        manage.append(delB);
+      }
+    } else {
+      manage.style.display = 'none';
+    }
+
+    // Filter chips
+    const chips = document.getElementById('filterChips');
+    chips.innerHTML = '';
+    const allChip = document.createElement('button');
+    allChip.className = 'chip' + (selectedWorkerId === 'all' ? ' active' : '');
+    allChip.textContent = '전체';
+    allChip.onclick = () => { selectedWorkerId = 'all'; confirmDeleteWorkerId = null; render(); };
+    chips.appendChild(allChip);
+
+    workers.forEach(w => {
+      const c = document.createElement('button');
+      c.className = 'chip' + (selectedWorkerId === w.id ? ' active' : '');
+      c.textContent = w.name;
+      c.onclick = () => { selectedWorkerId = w.id; confirmDeleteWorkerId = null; render(); };
+      chips.appendChild(c);
+    });
+
+    // Calendar grid
+    const calGrid = document.getElementById('calGrid');
+    calGrid.innerHTML = '';
+    const firstDay = new Date(viewYear, viewMonth, 1).getDay();
+    const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+    const todayDate = new Date();
+    const isThisMonth = todayDate.getFullYear() === viewYear && todayDate.getMonth() === viewMonth;
+
+    const monthFiltered = shifts.filter(s =>
+      inViewMonth(s.start) && (selectedWorkerId === 'all' || s.workerId === selectedWorkerId)
+    );
+
+    const byDay = {};
+    monthFiltered.forEach(s => {
+      const d = new Date(s.start).getDate();
+      if (!byDay[d]) byDay[d] = { ms: 0, count: 0, byWorker: {} };
+      const dur = (s.end || now) - s.start;
+      byDay[d].ms += dur;
+      byDay[d].count += 1;
+      byDay[d].byWorker[s.workerId] = (byDay[d].byWorker[s.workerId] || 0) + dur;
+    });
+
+    for (let i = 0; i < firstDay; i++) {
+      calGrid.appendChild(document.createElement('div'));
+    }
+
+    for (let d = 1; d <= daysInMonth; d++) {
+      const cell = document.createElement('button');
+      cell.type = 'button';
+      const dow = (firstDay + d - 1) % 7;
+      const info = byDay[d];
+      let cls = 'cal-cell';
+      if (dow === 0) cls += ' sun';
+      if (info) cls += ' has-data';
+      if (isThisMonth && d === todayDate.getDate()) cls += ' today';
+      if (selectedDay === d) cls += ' selected';
+      cell.className = cls;
+
+      const numEl = document.createElement('span');
+      numEl.className = 'cal-num';
+      numEl.textContent = d;
+      cell.appendChild(numEl);
+
+      if (info) {
+        workers.forEach(w => {
+          const wMs = info.byWorker[w.id];
+          if (wMs === undefined) return;
+          const badge = document.createElement('span');
+          badge.className = 'cal-badge';
+          badge.textContent = w.name + ' ' + formatCompactHours(wMs);
+          cell.appendChild(badge);
+        });
+      }
+
+      cell.onclick = () => {
+        selectedDay = (selectedDay === d) ? null : d;
+        addingDayRecord = false;
+        pickDates = new Set();
+        render();
+      };
+      calGrid.appendChild(cell);
+    }
+
+    document.getElementById('showAllMonthBtn').style.display = selectedDay ? 'inline-block' : 'none';
+
+    const dayHead = document.getElementById('dayHead');
+    const dayFiltered = selectedDay
+      ? monthFiltered.filter(s => new Date(s.start).getDate() === selectedDay)
+      : monthFiltered;
+    let dayTotalMs = 0;
+    dayFiltered.forEach(s => { dayTotalMs += ((s.end || now) - s.start); });
+
+    dayHead.innerHTML = '';
+    const headLeft = document.createElement('span');
+    headLeft.textContent = selectedDay
+      ? (viewMonth + 1) + '월 ' + selectedDay + '일 기록 · 합계 ' + formatDuration(dayTotalMs)
+      : (viewMonth + 1) + '월 전체 기록 · 합계 ' + formatDuration(dayTotalMs);
+    dayHead.appendChild(headLeft);
+
+    if (selectedDay && workers.length > 0) {
+      const addDayBtn = document.createElement('button');
+      addDayBtn.type = 'button';
+      addDayBtn.className = 'sub-btn';
+      addDayBtn.textContent = addingDayRecord ? '닫기' : '+ 이 날 기록 추가';
+      addDayBtn.onclick = () => {
+        addingDayRecord = !addingDayRecord;
+        if (addingDayRecord) openAddForm();
+        else pickDates = new Set();
+        render();
+      };
+      dayHead.appendChild(addDayBtn);
+    }
+
+    const manualBox = document.getElementById('manualBox');
+    if (selectedDay && addingDayRecord && workers.length > 0) {
+      manualBox.style.display = 'flex';
+      manualBox.innerHTML = '';
+
+      if (!workers.some(w => w.id === pickWorkerId)) pickWorkerId = workers[0].id;
+
+      const wSel = document.createElement('select');
+      wSel.className = 'w-sel';
+      wSel.setAttribute('aria-label', '알바생');
+      workers.forEach(w => {
+        const opt = document.createElement('option');
+        opt.value = w.id;
+        opt.textContent = w.name;
+        if (w.id === pickWorkerId) opt.selected = true;
+        wSel.appendChild(opt);
+      });
+      wSel.value = pickWorkerId;
+      wSel.onchange = () => { pickWorkerId = wSel.value; render(); };
+
+      // 날짜 여러 개 선택하는 미니 달력
+      const miniCal = document.createElement('div');
+      miniCal.className = 'mini-cal';
+
+      const miniNav = document.createElement('div');
+      miniNav.className = 'mini-cal-nav';
+      const mPrev = document.createElement('button');
+      mPrev.type = 'button';
+      mPrev.textContent = '‹';
+      mPrev.setAttribute('aria-label', '이전 달');
+      mPrev.onclick = () => {
+        pickMonth--;
+        if (pickMonth < 0) { pickMonth = 11; pickYear--; }
+        render();
+      };
+      const mLabel = document.createElement('div');
+      mLabel.className = 'm-label';
+      mLabel.textContent = pickYear + '년 ' + (pickMonth + 1) + '월';
+      const mNext = document.createElement('button');
+      mNext.type = 'button';
+      mNext.textContent = '›';
+      mNext.setAttribute('aria-label', '다음 달');
+      mNext.onclick = () => {
+        pickMonth++;
+        if (pickMonth > 11) { pickMonth = 0; pickYear++; }
+        render();
+      };
+      miniNav.append(mPrev, mLabel, mNext);
+
+      const mWeek = document.createElement('div');
+      mWeek.className = 'mini-weekdays';
+      ['일', '월', '화', '수', '목', '금', '토'].forEach((t, i) => {
+        const el = document.createElement('div');
+        if (i === 0) el.className = 'sun';
+        el.textContent = t;
+        mWeek.appendChild(el);
+      });
+
+      const mGrid = document.createElement('div');
+      mGrid.className = 'mini-grid';
+      const mFirstDow = new Date(pickYear, pickMonth, 1).getDay();
+      const mDays = new Date(pickYear, pickMonth + 1, 0).getDate();
+      const todayD = new Date();
+      const workerDays = new Set();
+      shifts.forEach(s => {
+        if (s.workerId !== pickWorkerId) return;
+        const sd = new Date(s.start);
+        if (sd.getFullYear() === pickYear && sd.getMonth() === pickMonth) workerDays.add(sd.getDate());
+      });
+
+      for (let i = 0; i < mFirstDow; i++) mGrid.appendChild(document.createElement('div'));
+      for (let d = 1; d <= mDays; d++) {
+        const key = dateKeyOf(pickYear, pickMonth, d);
+        const dow = (mFirstDow + d - 1) % 7;
+        const cell = document.createElement('button');
+        cell.type = 'button';
+        let cls = 'mini-cell';
+        if (dow === 0) cls += ' sun';
+        if (pickYear === todayD.getFullYear() && pickMonth === todayD.getMonth() && d === todayD.getDate()) cls += ' today';
+        if (workerDays.has(d)) cls += ' has-data';
+        if (pickDates.has(key)) cls += ' pick';
+        cell.className = cls;
+        cell.textContent = d;
+        cell.setAttribute('aria-pressed', pickDates.has(key) ? 'true' : 'false');
+        cell.onclick = () => {
+          if (pickDates.has(key)) pickDates.delete(key);
+          else pickDates.add(key);
+          render();
+        };
+        mGrid.appendChild(cell);
+      }
+      miniCal.append(miniNav, mWeek, mGrid);
+
+      // 선택 요약과 일괄 버튼
+      const pickKeys = Array.from(pickDates).sort();
+      const pickCount = pickKeys.length;
+
+      const summary = document.createElement('div');
+      summary.className = 'pick-summary' + (pickCount === 0 ? ' empty-pick' : '');
+      if (pickCount === 0) {
+        summary.textContent = '날짜를 1개 이상 선택하세요.';
+      } else {
+        const shown = pickKeys.slice(0, 8).map(k => {
+          const p = k.split('-');
+          return Number(p[1]) + '/' + Number(p[2]);
+        }).join(', ');
+        summary.textContent = pickCount + '일 선택됨 · ' + shown + (pickCount > 8 ? ' 외 ' + (pickCount - 8) + '일' : '');
+      }
+
+      const pickActions = document.createElement('div');
+      pickActions.className = 'pick-actions';
+
+      const clearDatesB = document.createElement('button');
+      clearDatesB.type = 'button';
+      clearDatesB.textContent = '선택 해제';
+      clearDatesB.disabled = pickCount === 0;
+      clearDatesB.onclick = () => { pickDates.clear(); render(); };
+
+      const monthWeekKeys = [];
+      for (let d = 1; d <= mDays; d++) {
+        const dow = (mFirstDow + d - 1) % 7;
+        if (dow >= 1 && dow <= 5) monthWeekKeys.push(dateKeyOf(pickYear, pickMonth, d));
+      }
+      const allWeekdaysOn = monthWeekKeys.length > 0 && monthWeekKeys.every(k => pickDates.has(k));
+      const weekdayB = document.createElement('button');
+      weekdayB.type = 'button';
+      weekdayB.textContent = allWeekdaysOn ? '이 달 월~금 해제' : '이 달 월~금';
+      weekdayB.onclick = () => {
+        if (allWeekdaysOn) monthWeekKeys.forEach(k => pickDates.delete(k));
+        else monthWeekKeys.forEach(k => pickDates.add(k));
+        render();
+      };
+      pickActions.append(clearDatesB, weekdayB);
+
+      // 시간 선택
+      const makeAddHour = (defH, allowOpen) => {
+        const sel = document.createElement('select');
+        if (allowOpen) {
+          const o = document.createElement('option');
+          o.value = '';
+          o.textContent = '근무중';
+          sel.appendChild(o);
+        }
+        for (let h = 0; h < 24; h++) {
+          const opt = document.createElement('option');
+          opt.value = String(h);
+          opt.textContent = String(h).padStart(2, '0') + '시';
+          if (defH === h) opt.selected = true;
+          sel.appendChild(opt);
+        }
+        return sel;
+      };
+
+      const inSel = makeAddHour(pickStartH, false);
+      inSel.setAttribute('aria-label', '출근 시간');
+      inSel.value = String(pickStartH);
+      inSel.onchange = () => { pickStartH = Number(inSel.value) || 0; };
+      const outSel = makeAddHour(pickEndOpen ? null : pickEndH, true);
+      outSel.setAttribute('aria-label', '퇴근 시간');
+      outSel.value = pickEndOpen ? '' : String(pickEndH);
+      outSel.onchange = () => {
+        pickEndOpen = outSel.value === '';
+        if (!pickEndOpen) pickEndH = Number(outSel.value) || 0;
+      };
+
+      const timeRow = document.createElement('div');
+      timeRow.className = 'row';
+      const tLbl1 = document.createElement('span');
+      tLbl1.className = 'row-label';
+      tLbl1.textContent = '출근';
+      const tLbl2 = document.createElement('span');
+      tLbl2.className = 'row-label';
+      tLbl2.textContent = '퇴근';
+      timeRow.append(tLbl1, inSel, tLbl2, outSel);
+
+      // 선택된 모든 날짜에 같은 내용으로 저장
+      const saveForDates = (sh, eh, openEnded) => {
+        const keys = Array.from(pickDates).sort();
+        if (keys.length === 0) return;
+        const workerId = wSel.value;
+        let firstInView = null;
+        keys.forEach(k => {
+          const p = k.split('-').map(Number);
+          const dStart = new Date(p[0], p[1] - 1, p[2], sh, 0, 0, 0);
+          let end = null;
+          if (!openEnded) {
+            const dEnd = new Date(p[0], p[1] - 1, p[2], eh, 0, 0, 0);
+            if (dEnd.getTime() < dStart.getTime()) dEnd.setDate(dEnd.getDate() + 1);
+            end = dEnd.getTime();
+          }
+          let sid = uid();
+          while (shifts.some(x => x.id === sid)) sid = uid();
+          const s = { id: sid, workerId, start: dStart.getTime(), end };
+          shifts.push(s);
+          saveShift(s);
+          if (dStart.getFullYear() === viewYear && dStart.getMonth() === viewMonth) {
+            if (firstInView === null) firstInView = dStart.getDate();
+          }
+        });
+        shifts.sort((a, b) => b.start - a.start);
+        addingDayRecord = false;
+        pickDates = new Set();
+        if (firstInView !== null) {
+          selectedDay = firstInView;
+        } else if (keys.length > 0) {
+          const p0 = keys[0].split('-').map(Number);
+          viewYear = p0[0];
+          viewMonth = p0[1] - 1;
+          selectedDay = p0[2];
+        }
+        render();
+      };
+
+      const presets = [
+        [9, 13],
+        [13, 16],
+        [13, 17],
+        [13, 18],
+        [17, 22],
+        [18, 22]
+      ];
+      const presetRow = document.createElement('div');
+      presetRow.className = 'row preset-row';
+      presets.forEach(([sh, eh]) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'sub-btn';
+        b.style.cssText = 'background:var(--key);color:var(--on-key);';
+        b.textContent = sh + '~' + eh + '시';
+        b.disabled = pickCount === 0;
+        b.onclick = () => saveForDates(sh, eh, false);
+        presetRow.appendChild(b);
+      });
+
+      const manualRow = document.createElement('div');
+      manualRow.className = 'row';
+      const saveManual = document.createElement('button');
+      saveManual.type = 'button';
+      saveManual.className = 'sub-btn save-all-btn';
+      saveManual.disabled = pickCount === 0;
+      saveManual.textContent = pickCount >= 2 ? pickCount + '일 한꺼번에 저장' : '수동 추가';
+      saveManual.onclick = () => saveForDates(pickStartH, pickEndOpen ? null : pickEndH, pickEndOpen);
+      manualRow.appendChild(saveManual);
+
+      manualBox.append(wSel, miniCal, summary, pickActions, timeRow, presetRow, manualRow);
+    } else {
+      manualBox.style.display = 'none';
+    }
+
+    const logList = document.getElementById('logList');
+    document.getElementById('tabAttend').className = 'top-tab' + (activeTab === 'attend' ? ' active' : '');
+    document.getElementById('tabPay').className = 'top-tab' + (activeTab === 'pay' ? ' active' : '');
+    document.getElementById('attendView').style.display = activeTab === 'attend' ? 'flex' : 'none';
+    document.getElementById('payView').style.display = activeTab === 'pay' ? 'flex' : 'none';
+
+    renderPay(now);
+    renderMemos();
+    renderDailyMemos();
+    logList.innerHTML = '';
+    if (dayFiltered.length === 0) {
+      logList.innerHTML = '<div class="empty">' + (selectedDay ? '이 날의 근무 기록이 없어요.' : '이 달의 근무 기록이 아직 없어요.') + '</div>';
+      return;
+    }
+
+    dayFiltered.forEach(s => {
+      const w = workers.find(x => x.id === s.workerId);
+      const wName = w ? w.name : '알 수 없음';
+      const dur = s.end ? formatDuration(s.end - s.start) : '근무 중';
+
+      const card = document.createElement('div');
+      card.className = 'log-row';
+
+      const topLine = document.createElement('div');
+      topLine.className = 'log-top-line';
+
+      const main = document.createElement('div');
+      main.className = 'log-main';
+      main.innerHTML =
+        '<div class="log-top"><span class="ln"></span><span style="color:var(--quiet);font-weight:500;">' + formatDateShort(s.start) + '</span></div>' +
+        '<div class="log-sub">' + formatHM(s.start) + ' ~ ' + (s.end ? formatHM(s.end) : '진행 중') + '</div>';
+      main.querySelector('.ln').textContent = wName;
+
+      const right = document.createElement('div');
+      right.className = 'log-right';
+      const durSpan = document.createElement('span');
+      durSpan.className = 'log-dur';
+      durSpan.textContent = dur;
+
+      const editBtn = document.createElement('button');
+      editBtn.className = 'icon-btn';
+      editBtn.textContent = editingShiftId === s.id ? '닫기' : '수정';
+      editBtn.onclick = () => {
+        editingShiftId = editingShiftId === s.id ? null : s.id;
+        confirmDeleteShiftId = null;
+        render();
+      };
+
+      const delBtn = document.createElement('button');
+      delBtn.className = 'icon-btn danger';
+      delBtn.textContent = confirmDeleteShiftId === s.id ? '확인' : '삭제';
+      delBtn.onclick = () => {
+        if (confirmDeleteShiftId === s.id) deleteShift(s.id);
+        else confirmDeleteShiftId = s.id;
+        render();
+      };
+
+      right.append(durSpan, editBtn, delBtn);
+      topLine.append(main, right);
+      card.appendChild(topLine);
+
+      if (editingShiftId === s.id) {
+        const eb = document.createElement('div');
+        eb.className = 'edit-box';
+        const makeEditHour = (defH, allowEmpty) => {
+          const sel = document.createElement('select');
+          if (allowEmpty) {
+            const eOpt = document.createElement('option');
+            eOpt.value = '';
+            eOpt.textContent = '근무중';
+            if (defH === null) eOpt.selected = true;
+            sel.appendChild(eOpt);
+          }
+          for (let h = 0; h < 24; h++) {
+            const opt = document.createElement('option');
+            opt.value = String(h);
+            opt.textContent = String(h).padStart(2, '0') + '시';
+            if (defH === h) opt.selected = true;
+            sel.appendChild(opt);
+          }
+          return sel;
+        };
+        const inTime = makeEditHour(new Date(s.start).getHours(), false);
+        const outTime = makeEditHour(s.end ? new Date(s.end).getHours() : null, true);
+
+        const editPresets = [
+          [9, 13],
+          [13, 16],
+          [13, 17],
+          [13, 18],
+          [17, 22],
+          [18, 22]
+        ];
+        const editPresetBtns = editPresets.map(([sh, eh]) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'sub-btn';
+          b.style.cssText = 'background:var(--key);color:var(--on-key);';
+          b.textContent = sh + '~' + eh + '시';
+          b.onclick = () => {
+            const dStart = new Date(s.start);
+            dStart.setHours(sh, 0, 0, 0);
+            const dEnd = new Date(s.start);
+            dEnd.setHours(eh, 0, 0, 0);
+            s.start = dStart.getTime();
+            s.end = dEnd.getTime();
+            saveShift(s);
+            editingShiftId = null;
+            render();
+          };
+          return b;
+        });
+
+        const saveB = document.createElement('button');
+        saveB.className = 'sub-btn';
+        saveB.textContent = '저장';
+        saveB.onclick = () => {
+          const sh = Number(inTime.value) || 0;
+          const dStart = new Date(s.start);
+          dStart.setHours(sh, 0, 0, 0);
+          s.start = dStart.getTime();
+          if (outTime.value !== '') {
+            const eh = Number(outTime.value) || 0;
+            const dEnd = new Date(s.start);
+            dEnd.setHours(eh, 0, 0, 0);
+            if (dEnd.getTime() < s.start) dEnd.setDate(dEnd.getDate() + 1);
+            s.end = dEnd.getTime();
+          } else {
+            s.end = null;
+          }
+          saveShift(s);
+          editingShiftId = null;
+          render();
+        };
+        eb.append(...editPresetBtns, '·', '출근', inTime, '퇴근', outTime, saveB);
+        card.appendChild(eb);
+      }
+
+      logList.appendChild(card);
+    });
+  }
+
+  function renderPay(now) {
+    const payList = document.getElementById('payList');
+    if (!payList) return;
+    payList.innerHTML = '';
+    document.getElementById('paySummaryLabel').textContent = (viewMonth + 1) + '월 실지급 합계 (3.3% 공제 후)';
+
+    let grandNet = 0;
+    workers.forEach(w => {
+      const monthShifts = shifts.filter(s => s.workerId === w.id && inViewMonth(s.start));
+      let totalMs = 0;
+      monthShifts.forEach(s => { totalMs += ((s.end || now) - s.start); });
+
+      const wage = Number(w.wage) || 10320;
+      const gross = Math.round((totalMs / 3600000) * wage);
+      const tax = Math.floor((gross * 0.033) / 10) * 10;
+      const net = gross - tax;
+      grandNet += net;
+
+      const card = document.createElement('div');
+      card.className = 'pay-card';
+
+      const top = document.createElement('div');
+      top.className = 'pay-top';
+      const left = document.createElement('div');
+      left.innerHTML = '<div class="worker-name"></div><div style="font-size:13px;color:var(--quiet);margin-top:2px;">총 ' + formatDuration(totalMs) + ' (' + monthShifts.length + '회)</div>';
+      left.querySelector('.worker-name').textContent = w.name;
+
+      const wageRow = document.createElement('div');
+      wageRow.className = 'pay-wage-row';
+      const wInp = document.createElement('input');
+      wInp.type = 'number';
+      wInp.inputMode = 'numeric';
+      wInp.value = wage;
+      wInp.onchange = () => {
+        w.wage = Math.max(0, Number(wInp.value) || 0);
+        saveWorker(w);
+        renderPay(Date.now());
+      };
+      wageRow.append('시급', wInp, '원');
+
+      top.append(left, wageRow);
+
+      const rows = document.createElement('div');
+      rows.className = 'pay-rows';
+      rows.innerHTML =
+        '<div class="pay-line"><span>세전 금액</span><span>' + gross.toLocaleString() + '원</span></div>' +
+        '<div class="pay-line"><span>세금 (3.3%)</span><span>-' + tax.toLocaleString() + '원</span></div>' +
+        '<div class="pay-line net"><span>실지급액</span><span>' + net.toLocaleString() + '원</span></div>';
+
+      card.append(top, rows);
+      payList.appendChild(card);
+    });
+
+    document.getElementById('paySummaryTotal').textContent = grandNet.toLocaleString() + '원';
+  }
+
+  function renderMemos() {
+    const memoList = document.getElementById('memoList');
+    if (!memoList) return;
+    memoList.innerHTML = '';
+    if (memos.length === 0) {
+      memoList.innerHTML = '<div class="empty">등록된 전달사항이 없어요.</div>';
+      return;
+    }
+    memos.forEach(m => {
+      const item = document.createElement('div');
+      item.className = 'memo-item' + (m.done ? ' done' : '');
+
+      const body = document.createElement('div');
+      body.className = 'memo-body';
+      body.textContent = m.text;
+
+      const foot = document.createElement('div');
+      foot.className = 'memo-foot';
+      const dt = new Date(m.createdAt);
+      const timeStr = (dt.getMonth() + 1) + '/' + dt.getDate() + ' ' + formatHM(m.createdAt);
+      const ts = document.createElement('span');
+      ts.textContent = timeStr;
+
+      const btns = document.createElement('div');
+      btns.className = 'memo-btns';
+      const doneBtn = document.createElement('button');
+      doneBtn.type = 'button';
+      doneBtn.textContent = m.done ? '다시 열기' : '확인 완료';
+      doneBtn.onclick = () => {
+        m.done = !m.done;
+        localStorage.setItem(MEMO_PREFIX + m.id, JSON.stringify(m));
+        loadAll();
+        render();
+      };
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.textContent = '삭제';
+      delBtn.onclick = () => {
+        localStorage.removeItem(MEMO_PREFIX + m.id);
+        loadAll();
+        render();
+      };
+      btns.append(doneBtn, delBtn);
+      foot.append(ts, btns);
+      item.append(body, foot);
+      memoList.appendChild(item);
+    });
+  }
+
+  function renderDailyMemos() {
+    const dailyList = document.getElementById('dailyList');
+    if (!dailyList) return;
+    const tk = todayKey();
+    const dNow = new Date();
+    const badge = document.getElementById('dailyResetBadge');
+    if (badge) badge.textContent = (dNow.getMonth() + 1) + '월 ' + dNow.getDate() + '일 · 밤 12시 초기화';
+
+    const alive = dailyMemos.filter(m => m.dayKey === tk);
+    if (alive.length !== dailyMemos.length) {
+      loadAll();
+    }
+
+    dailyList.innerHTML = '';
+    if (dailyMemos.length === 0) {
+      dailyList.innerHTML = '<div class="empty">오늘 등록된 메모가 없어요.</div>';
+      return;
+    }
+    dailyMemos.forEach(m => {
+      const item = document.createElement('div');
+      item.className = 'memo-item' + (m.done ? ' done' : '');
+
+      const body = document.createElement('div');
+      body.className = 'memo-body';
+      body.textContent = m.text;
+
+      const foot = document.createElement('div');
+      foot.className = 'memo-foot';
+      const ts = document.createElement('span');
+      ts.textContent = formatHM(m.createdAt);
+
+      const btns = document.createElement('div');
+      btns.className = 'memo-btns';
+      const doneBtn = document.createElement('button');
+      doneBtn.type = 'button';
+      doneBtn.textContent = m.done ? '다시 열기' : '확인 완료';
+      doneBtn.onclick = () => {
+        m.done = !m.done;
+        localStorage.setItem(DAILY_PREFIX + m.id, JSON.stringify(m));
+        loadAll();
+        render();
+      };
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.textContent = '삭제';
+      delBtn.onclick = () => {
+        localStorage.removeItem(DAILY_PREFIX + m.id);
+        loadAll();
+        render();
+      };
+      btns.append(doneBtn, delBtn);
+      foot.append(ts, btns);
+      item.append(body, foot);
+      dailyList.appendChild(item);
+    });
+  }
+
+  document.getElementById('addDailyBtn').onclick = () => {
+    const inp = document.getElementById('dailyInput');
+    const txt = inp.value.trim();
+    if (!txt) return;
+    const m = { id: 'd_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), text: txt, done: false, dayKey: todayKey(), createdAt: Date.now() };
+    localStorage.setItem(DAILY_PREFIX + m.id, JSON.stringify(m));
+    inp.value = '';
+    loadAll();
+    render();
+  };
+
+  document.getElementById('addMemoBtn').onclick = () => {
+    const inp = document.getElementById('memoInput');
+    const txt = inp.value.trim();
+    if (!txt) return;
+    const m = { id: 'm_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), text: txt, done: false, createdAt: Date.now() };
+    localStorage.setItem(MEMO_PREFIX + m.id, JSON.stringify(m));
+    inp.value = '';
+    loadAll();
+    render();
+  };
+
+  document.getElementById('tabAttend').onclick = () => { activeTab = 'attend'; render(); };
+  document.getElementById('tabPay').onclick = () => { activeTab = 'pay'; render(); };
+
+  document.getElementById('prevMonth').onclick = () => {
+    viewMonth--;
+    if (viewMonth < 0) { viewMonth = 11; viewYear--; }
+    selectedDay = null;
+    addingDayRecord = false;
+    pickDates = new Set();
+    render();
+  };
+  document.getElementById('nextMonth').onclick = () => {
+    viewMonth++;
+    if (viewMonth > 11) { viewMonth = 0; viewYear++; }
+    selectedDay = null;
+    addingDayRecord = false;
+    pickDates = new Set();
+    render();
+  };
+  document.getElementById('showAllMonthBtn').onclick = () => {
+    selectedDay = null;
+    addingDayRecord = false;
+    pickDates = new Set();
+    render();
+  };
+  document.getElementById('toggleAddBtn').onclick = () => {
+    const box = document.getElementById('addBox');
+    const open = box.style.display === 'none';
+    box.style.display = open ? 'flex' : 'none';
+    if (open) document.getElementById('newWorkerName').focus();
+  };
+  document.getElementById('addWorkerBtn').onclick = () => {
+    const inp = document.getElementById('newWorkerName');
+    const name = inp.value.trim();
+    if (!name) return;
+    const w = { id: uid(), name, createdAt: Date.now() };
+    workers.push(w);
+    saveWorker(w);
+    inp.value = '';
+    document.getElementById('addBox').style.display = 'none';
+    render();
+  };
+  document.getElementById('newWorkerName').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') document.getElementById('addWorkerBtn').click();
+  });
+
+  loadAll();
+  render();
+  setInterval(render, 30000);
+})();
+</script>
+</body>
+</html>
