@@ -427,14 +427,14 @@ header {
   background: transparent;
   color: var(--text);
   min-width: 0;
-  min-height: 54px;
+  min-height: 62px;
   border-radius: 12px;
-  padding: 6px 2px;
+  padding: 5px 2px 6px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: flex-start;
-  gap: 4px;
+  gap: 3px;
   cursor: pointer;
   font-family: inherit;
 }
@@ -457,8 +457,24 @@ header {
   font-weight: 700;
   line-height: 1.2;
 }
+.cal-total {
+  display: inline-block;
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+  padding: 2px 5px;
+  border-radius: 6px;
+  background: var(--green-bg);
+  color: var(--green);
+  white-space: nowrap;
+}
+.cal-cell.selected .cal-total {
+  background: var(--on-key);
+  color: var(--key);
+}
 .cal-badge {
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 600;
   color: var(--green);
   line-height: 1.15;
@@ -467,24 +483,65 @@ header {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* 좁은 화면에서는 잘린 알바생 줄 대신 총 시간 배지만 깔끔하게 */
+@media (max-width: 599px) {
+  .cal-badge { display: none; }
+}
+@media (min-width: 600px) {
+  .cal-cell { min-height: 70px; }
+}
+
+.month-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: -4px 2px 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--quiet);
+}
+.month-total { white-space: nowrap; }
+.month-pay-link {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--quiet);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  padding: 4px 2px;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.month-pay-link:active { opacity: .6; }
 
 .day-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   margin-bottom: 8px;
   font-size: 13px;
   font-weight: 700;
   color: var(--quiet);
 }
-.log-list { display: flex; flex-direction: column; gap: 8px; }
+.day-head-title {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--text);
+  min-width: 0;
+}
+.day-head-title .day-total { color: var(--green); }
+.log-list { display: flex; flex-direction: column; gap: 6px; }
 .log-row {
   background: var(--fill);
   border-radius: 12px;
-  padding: 12px 14px;
+  padding: 10px 12px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 .log-top-line {
   display: flex;
@@ -493,7 +550,9 @@ header {
   gap: 10px;
 }
 .log-main { min-width: 0; flex: 1; }
-.log-top { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 700; }
+.log-top { display: flex; align-items: baseline; gap: 8px; font-size: 14px; font-weight: 700; min-width: 0; }
+.log-top .ln { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.log-time { font-size: 12.5px; font-weight: 600; color: var(--quiet); white-space: nowrap; }
 .log-sub { margin-top: 3px; font-size: 13px; color: var(--quiet); }
 .log-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .log-dur { font-size: 14px; font-weight: 700; }
@@ -972,13 +1031,16 @@ body.cal-only .wrap { padding-top: 12px; }
   <section class="card" id="calCard">
     <div class="card-head">
       <h2>근무 달력</h2>
-      <button type="button" class="sub-btn" id="showAllMonthBtn" style="display:none">이번 달 전체 보기</button>
     </div>
     <div class="filter-chips" id="filterChips"></div>
     <div class="cal-weekdays">
       <div class="sun">일</div><div>월</div><div>화</div><div>수</div><div>목</div><div>금</div><div>토</div>
     </div>
     <div class="cal-grid" id="calGrid"></div>
+    <div class="month-summary">
+      <span class="month-total" id="monthTotalText"></span>
+      <button type="button" class="month-pay-link" id="monthPayLink">정산 요약 →</button>
+    </div>
     <div class="day-head" id="dayHead"></div>
     <div class="manual-box" id="manualBox" style="display:none"></div>
     <div class="log-list" id="logList"></div>
@@ -1087,7 +1149,7 @@ body.cal-only .wrap { padding-top: 12px; }
   let viewYear = now0.getFullYear();
   let viewMonth = now0.getMonth();
   let activeTab = 'attend';
-  let selectedDay = now0.getDate(); // null = whole month
+  let selectedDay = now0.getDate(); // 항상 선택된 하루만 표시
   let addingDayRecord = false;
   let pickDates = new Set();
   let pickYear = viewYear;
@@ -1858,6 +1920,10 @@ body.cal-only .wrap { padding-top: 12px; }
     const calOnly = isCalendarOnly();
     document.body.classList.toggle('cal-only', calOnly);
     if (calOnly && activeTab !== 'attend') activeTab = 'attend';
+    if (!selectedDay) {
+      const tNow = new Date();
+      selectedDay = (tNow.getFullYear() === viewYear && tNow.getMonth() === viewMonth) ? tNow.getDate() : 1;
+    }
     updateNowLine();
     document.getElementById('monthLabel').textContent = viewYear + '년 ' + (viewMonth + 1) + '월';
 
@@ -1998,6 +2064,10 @@ body.cal-only .wrap { padding-top: 12px; }
       cell.appendChild(numEl);
 
       if (info) {
+        const totalBadge = document.createElement('span');
+        totalBadge.className = 'cal-total';
+        totalBadge.textContent = formatCompactHours(info.ms);
+        cell.appendChild(totalBadge);
         workers.forEach(w => {
           const wMs = info.byWorker[w.id];
           if (wMs === undefined) return;
@@ -2009,15 +2079,13 @@ body.cal-only .wrap { padding-top: 12px; }
       }
 
       cell.onclick = () => {
-        selectedDay = (selectedDay === d) ? null : d;
+        selectedDay = d;
         addingDayRecord = false;
         pickDates = new Set();
         render();
       };
       calGrid.appendChild(cell);
     }
-
-    document.getElementById('showAllMonthBtn').style.display = selectedDay ? 'inline-block' : 'none';
 
     const dayHead = document.getElementById('dayHead');
     const dayFiltered = selectedDay
@@ -2026,11 +2094,31 @@ body.cal-only .wrap { padding-top: 12px; }
     let dayTotalMs = 0;
     dayFiltered.forEach(s => { dayTotalMs += ((s.end || now) - s.start); });
 
+    // 이번 달 합계는 1줄 숫자로만 보여 주고 목록은 펼치지 않는다
+    let monthTotalMs = 0;
+    monthFiltered.forEach(s => { monthTotalMs += ((s.end || now) - s.start); });
+    document.getElementById('monthTotalText').textContent =
+      (viewMonth + 1) + '월 총 ' + formatDuration(monthTotalMs);
+    const monthPayLink = document.getElementById('monthPayLink');
+    monthPayLink.style.display = calOnly ? 'none' : '';
+    monthPayLink.onclick = () => { activeTab = 'pay'; render(); window.scrollTo(0, 0); };
+
     dayHead.innerHTML = '';
     const headLeft = document.createElement('span');
-    headLeft.textContent = selectedDay
-      ? (viewMonth + 1) + '월 ' + selectedDay + '일 기록 · 합계 ' + formatDuration(dayTotalMs)
-      : (viewMonth + 1) + '월 전체 기록 · 합계 ' + formatDuration(dayTotalMs);
+    headLeft.className = 'day-head-title';
+    if (selectedDay) {
+      const datePart = document.createElement('span');
+      datePart.textContent = (viewMonth + 1) + '월 ' + selectedDay + '일';
+      headLeft.appendChild(datePart);
+      if (dayFiltered.length > 0) {
+        const totalPart = document.createElement('span');
+        totalPart.className = 'day-total';
+        totalPart.textContent = ' · 총 ' + formatDuration(dayTotalMs);
+        headLeft.appendChild(totalPart);
+      }
+    } else {
+      headLeft.textContent = (viewMonth + 1) + '월';
+    }
     dayHead.appendChild(headLeft);
 
     if (selectedDay && workers.length > 0) {
@@ -2312,7 +2400,7 @@ body.cal-only .wrap { padding-top: 12px; }
     renderDayPay(dayFiltered, now);
     logList.innerHTML = '';
     if (dayFiltered.length === 0) {
-      logList.innerHTML = '<div class="empty">' + (selectedDay ? '이 날의 근무 기록이 없어요.' : '이 달의 근무 기록이 아직 없어요.') + '</div>';
+      logList.innerHTML = '<div class="empty">선택한 날 기록 없음</div>';
       return;
     }
 
@@ -2330,8 +2418,8 @@ body.cal-only .wrap { padding-top: 12px; }
       const main = document.createElement('div');
       main.className = 'log-main';
       main.innerHTML =
-        '<div class="log-top"><span class="ln"></span><span style="color:var(--quiet);font-weight:500;">' + formatDateShort(s.start) + '</span></div>' +
-        '<div class="log-sub">' + formatHM(s.start) + ' ~ ' + (s.end ? formatHM(s.end) : '진행 중') + '</div>';
+        '<div class="log-top"><span class="ln"></span><span class="log-time">' +
+        formatHM(s.start) + '~' + (s.end ? formatHM(s.end) : ' 진행 중') + '</span></div>';
       main.querySelector('.ln').textContent = wName;
 
       const right = document.createElement('div');
@@ -2637,26 +2725,27 @@ body.cal-only .wrap { padding-top: 12px; }
   document.getElementById('tabPay').onclick = () => { activeTab = 'pay'; render(); };
   document.getElementById('tabSettings').onclick = () => { activeTab = 'settings'; render(); };
 
+  function pickDefaultDayForMonth() {
+    const t = new Date();
+    if (t.getFullYear() === viewYear && t.getMonth() === viewMonth) {
+      selectedDay = t.getDate();
+    } else {
+      const maxD = new Date(viewYear, viewMonth + 1, 0).getDate();
+      selectedDay = Math.min(selectedDay || 1, maxD);
+    }
+    addingDayRecord = false;
+    pickDates = new Set();
+  }
   document.getElementById('prevMonth').onclick = () => {
     viewMonth--;
     if (viewMonth < 0) { viewMonth = 11; viewYear--; }
-    selectedDay = null;
-    addingDayRecord = false;
-    pickDates = new Set();
+    pickDefaultDayForMonth();
     render();
   };
   document.getElementById('nextMonth').onclick = () => {
     viewMonth++;
     if (viewMonth > 11) { viewMonth = 0; viewYear++; }
-    selectedDay = null;
-    addingDayRecord = false;
-    pickDates = new Set();
-    render();
-  };
-  document.getElementById('showAllMonthBtn').onclick = () => {
-    selectedDay = null;
-    addingDayRecord = false;
-    pickDates = new Set();
+    pickDefaultDayForMonth();
     render();
   };
   document.getElementById('toggleAddBtn').onclick = () => {
