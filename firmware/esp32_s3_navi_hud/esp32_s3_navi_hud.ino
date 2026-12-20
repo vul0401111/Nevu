@@ -323,20 +323,17 @@ void loop() {
     }
   }
 
-  // ---- 멜론 화면 터치 (CST9217, TP_INT LOW일 때만 100ms 간격 폴링 + 연속 오류 시 자동 중지) ----
+  // ---- 멜론 화면 터치 (CST9217, 50ms 간격 폴링 + 연속 오류 시 자동 중지) ----
+  // CST9217의 TP_INT는 누르는 동안 계속 LOW인 레벨이 아니라 짧게 떨어지는 펄스라서
+  // TP_INT로 폴링을 막으면 터치를 놓친다. 멜론 화면·BLE 연결 중일 때만 50ms마다 직접 읽고,
+  // Wire 시간 제한(25ms)과 연속 오류 10회 시 자동 중지로 공유 I2C 버스(AXP2101·IMU)를 보호한다.
   static bool touchWasDown = false;
   static unsigned long lastTapMs = 0;
   static unsigned long lastTouchPollMs = 0;
   static uint8_t tpErrCount = 0;
   if (tpReady && screenMode == SCREEN_MELON && bleConnected) {
     unsigned long nowMs = millis();
-    if (digitalRead(TP_INT) == HIGH) {
-      // 터치가 없으면 CST9217 공유 I2C 버스(AXP2101·IMU와 공유)에 아무 트랜잭션도 하지 않는다.
-      // 상시 50ms 폴링이 I2C를 붙잡아 BLE가 끊기던 문제를 막는다.
-      touchWasDown = false;
-      tpErrCount = 0;
-    } else if (nowMs - lastTouchPollMs >= 100) {
-      // 터치 중(TP_INT LOW)일 때만 100ms 간격으로 읽는다 — AXP2101/IMU 공유 I2C 버스 보호 및 BLE 안정화
+    if (nowMs - lastTouchPollMs >= 50) {
       lastTouchPollMs = nowMs;
       int16_t xs[2] = { 0 };
       int16_t ys[2] = { 0 };
@@ -352,6 +349,7 @@ void loop() {
         bool down = (n > 0);
         if (down && !touchWasDown && (nowMs - lastTapMs) > 350) {
           lastTapMs = nowMs;
+          Serial.printf("TP tap (%d,%d)\n", xs[0], ys[0]);
           handleMelonTap(xs[0], ys[0]);
         }
         touchWasDown = down;
