@@ -7,6 +7,7 @@ import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import kotlin.math.abs
@@ -31,6 +32,22 @@ class NaviAccessibilityService : AccessibilityService() {
         private const val EVENT_TIMEOUT_MS = 60L
         // 이벤트가 몰려도 노드 읽기를 이 간격보다 자주 돌리지 않는다
         private const val SCAN_MIN_INTERVAL_MS = 50L
+
+        private const val PKG_MELON = "com.iloen.melon"
+        private const val LOG_TAG = "NevuNowPlaying"
+
+        // 멜론 재생 버튼 viewId 후보 (btn_play, play_btn, miniplayer_play, btnPlay 등)
+        private val MELON_PLAY_ID_REGEX = Regex(
+            "(?:^|[_/:])(?:btn_?play|play_?btn|mini_?player_?play|mini_?play|player_?play|play_?button|ib_?play|ic_?play|btnplay|play_?pause)(?:[_0-9]|$)",
+            RegexOption.IGNORE_CASE
+        )
+        // 영어 'play' 단독 단어 (playlist, player, playing 등은 제외)
+        private val MELON_PLAY_WORD_REGEX = Regex("(?:^|[^a-z])play(?:[^a-z]|$)", RegexOption.IGNORE_CASE)
+        // 재생 버튼이 아닌 라벨을 거르는 단어
+        private val MELON_PLAY_EXCLUDE = listOf(
+            "일시정지", "정지", "중지", "목록", "반복", "셔플", "이전", "다음", "담기", "좋아요", "북마크",
+            "pause", "stop", "list", "repeat", "shuffle", "prev", "next", "queue", "bookmark", "like"
+        )
     }
 
     fun launchPackage(pkg: String, extraFlags: Int = 0): Boolean {
@@ -38,6 +55,147 @@ class NaviAccessibilityService : AccessibilityService() {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED or extraFlags)
         startActivity(intent)
         return true
+    }
+
+    // ---------------- 멜론 재생 버튼 자동 클릭 ----------------
+
+    private data class MelonPlayCandidate(
+        val clickTarget: AccessibilityNodeInfo,
+        val viewId: String,
+        val desc: String,
+        val text: String,
+        val bounds: Rect,
+        val score: Int
+    )
+
+    /**
+     * 멜론(com.iloen.melon) 화면에서 '재생' 버튼을 찾아 누른다.
+     * 멜론을 콜드 스타트한 직후에는 MediaSession·미디어 키로 재생이 시작되지 않는 경우가 있어
+     * 접근성 트리의 재생 버튼을 직접 클릭한다. 버튼을 눌렀으면 true.
+     */
+    fun clickMelonPlayButton(): Boolean {
+        val screenH = resources.displayMetrics.heightPixels.coerceAtLeast(1)
+        val screenW = resources.displayMetrics.widthPixels.coerceAtLeast(1)
+        val roots = ArrayList<AccessibilityNodeInfo>()
+        try {
+            val wins = windows
+            if (wins != null) {
+                for (w in wins) {
+                    val r = w.root ?: continue
+                    if (r.packageName?.toString() == PKG_MELON) roots.add(r)
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        if (roots.isEmpty()) {
+            try {
+                val r = rootInActiveWindow
+                if (r != null && r.packageName?.toString() == PKG_MELON) roots.add(r)
+            } catch (_: Throwable) {
+            }
+        }
+        if (roots.isEmpty()) {
+            Log.i(LOG_TAG, "멜론 재생 버튼 클릭: 멜론 창 없음")
+            return false
+        }
+
+        val candidates = ArrayList<MelonPlayCandidate>()
+        val counter = IntArray(1)
+        for (r in roots) {
+            try {
+                collectMelonPlayCandidates(r, screenW, screenH, candidates, counter)
+            } catch (_: Throwable) {
+            }
+        }
+        val best = candidates.maxByOrNull { it.score }
+        if (best == null) {
+            Log.i(LOG_TAG, "멜론 재생 버튼 클릭: 일치하는 재생 버튼 없음 (노드 ${counter[0]}개)")
+            return false
+        }
+        val clicked = try {
+            best.clickTarget.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        } catch (_: Throwable) {
+            false
+        }
+        Log.i(
+            LOG_TAG,
+            "멜론 재생 버튼 클릭 ${if (clicked) "성공" else "실패"}: id=${best.viewId} desc=${best.desc} " +
+                "text=${best.text} bounds=${best.bounds} score=${best.score}"
+        )
+        if (clicked) BleNaviManager.updateDebugLog("멜론 재생 버튼 클릭 시도")
+        return clicked
+    }
+
+    private fun collectMelonPlayCandidates(
+        node: AccessibilityNodeInfo,
+        screenW: Int,
+        screenH: Int,
+        out: MutableList<MelonPlayCandidate>,
+        counter: IntArray
+    ) {
+        counter[0]++
+        val vid = node.viewIdResourceName.orEmpty()
+        val desc = node.contentDescription?.toString()?.trim().orEmpty()
+        val txt = node.text?.toString()?.trim().orEmpty()
+        val idMatch = MELON_PLAY_ID_REGEX.containsMatchIn(vid)
+        val labelMatch = isMelonPlayLabel(desc) || isMelonPlayLabel(txt)
+        if (idMatch || labelMatch) {
+            val rect = Rect()
+            node.getBoundsInScreen(rect)
+            if (rect.width() > 0 && rect.height() > 0 && !isWholeScreenRect(rect, screenW, screenH)) {
+                val target = findClickableTarget(node)
+                if (target != null) {
+                    val tRect = Rect()
+                    target.getBoundsInScreen(tRect)
+                    if (!isWholeScreenRect(tRect, screenW, screenH)) {
+                        var score = 0
+                        if (idMatch) score += 100
+                        if (labelMatch) score += 60
+                        // 하단 미니 플레이어 영역을 우선한다
+                        if (rect.centerY() >= (screenH * 0.65f).toInt()) score += 50
+                        // 화면 가운데의 큰 재생 버튼(플레이어 화면)도 선호
+                        val cx = rect.centerX()
+                        if (cx in (screenW * 0.38f).toInt()..(screenW * 0.62f).toInt() &&
+                            rect.width() in (screenW * 0.10f).toInt()..(screenW * 0.32f).toInt()
+                        ) score += 30
+                        if (node.isClickable && node.isEnabled) score += 5
+                        if (rect.width() <= (screenW * 0.5f).toInt() &&
+                            rect.height() <= (screenH * 0.25f).toInt()
+                        ) score += 5
+                        out.add(MelonPlayCandidate(target, vid, desc, txt, rect, score))
+                    }
+                }
+            }
+        }
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            collectMelonPlayCandidates(child, screenW, screenH, out, counter)
+        }
+    }
+
+    /** contentDescription/text가 재생 버튼을 가리키는지. 일시정지·목록·반복·셔플·이전·다음 등은 제외한다. */
+    private fun isMelonPlayLabel(raw: String): Boolean {
+        if (raw.isEmpty() || raw.length > 24) return false
+        val label = raw.lowercase()
+        if (label.contains("재생 중") || label.contains("재생중")) return false
+        if (MELON_PLAY_EXCLUDE.any { label.contains(it) }) return false
+        if (raw.contains("재생")) return true
+        return MELON_PLAY_WORD_REGEX.containsMatchIn(label)
+    }
+
+    private fun isWholeScreenRect(rect: Rect, screenW: Int, screenH: Int): Boolean {
+        return rect.width().toLong() * rect.height() > (screenW.toLong() * screenH * 80L / 100L)
+    }
+
+    private fun findClickableTarget(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        var cur: AccessibilityNodeInfo? = node
+        var hops = 0
+        while (cur != null && hops <= 3) {
+            if (cur.isClickable && cur.isEnabled) return cur
+            cur = cur.parent
+            hops++
+        }
+        return null
     }
 
     override fun onServiceConnected() {

@@ -35,8 +35,9 @@ object NowPlayingManager {
     private const val PKG_MELON = "com.iloen.melon"
     // 활성 세션이 없을 때 멜론을 실행하고 첫 재생 명령을 보낼 때까지 기다리는 시간
     private const val AUTO_PLAY_FIRST_DELAY_MS = 1500L
-    // 첫 명령 뒤에도 아직 재생 중이 아니면 한 번 더 보내는 간격 (총 약 3초)
-    private const val AUTO_PLAY_RETRY_DELAY_MS = 1500L
+    // 첫 명령 뒤에도 아직 재생 중이 아니면 다시 시도하는 간격 (1.5s ~ 6.5s, 최대 6회)
+    private const val AUTO_PLAY_RETRY_INTERVAL_MS = 1000L
+    private const val AUTO_PLAY_MAX_ATTEMPTS = 6
     private const val TICK_MS = 150L
     private const val COVER_SIZE = 96
     private const val ART_WAIT_MS = 4000L
@@ -69,6 +70,8 @@ object NowPlayingManager {
     private var lastScanMs = 0L
     // 멜론 자동 실행 뒤 예약된 재생 시도를 무효화하는 토큰 (새 버튼 입력·다른 명령이 오면 증가)
     private var autoPlayToken = 0
+    // 자동 재생 중 재생 버튼을 마지막으로 누른 시도 번호 (재생 버튼은 토글이라 연속 클릭 방지용)
+    private var autoPlayClickedAt = -1
 
     var lastTrackLabel: String = ""
         private set
@@ -591,6 +594,7 @@ object NowPlayingManager {
      */
     private fun handleToggle() {
         autoPlayToken++  // 앞서 예약된 자동 재생 시도 취소
+        autoPlayClickedAt = -1
         refreshSessions()
         val c = controller
         if (isLiveSession(c)) {
@@ -628,6 +632,7 @@ object NowPlayingManager {
     private fun startMelonAutoPlay() {
         val app = appContext ?: return
         val token = ++autoPlayToken
+        autoPlayClickedAt = -1
         if (!launchMelon(app)) {
             Log.i(TAG, "Melon 자동 실행 실패: 실행 인텐트 없음")
             BleNaviManager.updateDebugLog("멜론 실행 실패")
@@ -667,13 +672,16 @@ object NowPlayingManager {
     private fun autoPlayStep(token: Int, attempt: Int) {
         if (token != autoPlayToken) return
         refreshSessions()
-        // 새로 올라온 멜론 세션(없으면 살아 있는 다른 세션)에 직접 재생을 보낸다
-        val melon = controller?.takeIf { it.packageName == PKG_MELON && isLiveSession(it) }
-            ?: controller?.takeIf { isLiveSession(it) }
-        if (melon?.playbackState?.state == PlaybackState.STATE_PLAYING) {
+        val c = controller
+        if (c?.playbackState?.state == PlaybackState.STATE_PLAYING) {
             Log.i(TAG, "Melon auto-play: 이미 재생 중 (시도 $attempt)")
+            if (attempt > 1) BleNaviManager.updateDebugLog("멜론 재생 시작됨")
+            autoPlayClickedAt = -1
             return
         }
+        // 새로 올라온 멜론 세션(없으면 살아 있는 다른 세션)에 직접 재생을 보낸다
+        val melon = c?.takeIf { it.packageName == PKG_MELON && isLiveSession(it) }
+            ?: c?.takeIf { isLiveSession(it) }
         if (melon != null) {
             try {
                 melon.transportControls.play()
@@ -685,11 +693,28 @@ object NowPlayingManager {
         dispatchMediaPlay()
         lastMediaPacket = ""
         lastLyricKey = null
-        if (attempt == 1) {
-            Log.i(TAG, "Melon auto-play: 1차 전송 완료 → ${AUTO_PLAY_RETRY_DELAY_MS}ms 뒤 재시도")
-            main.postDelayed({ autoPlayStep(token, attempt = 2) }, AUTO_PLAY_RETRY_DELAY_MS)
+
+        // 미디어 세션·미디어 키로 재생이 시작되지 않으면(특히 멜론 콜드 스타트)
+        // 접근성 트리에서 멜론 화면의 재생 버튼을 직접 누른다. 1차(1.5초)는 아직 화면 전일 수 있어 2차부터.
+        // 재생 버튼은 토글이라 상태 반영 시간을 주려 한 번 누른 뒤에는 두 번의 시도(2초)를 건너뛰고 다시 누른다.
+        if (attempt >= 2 && attempt - autoPlayClickedAt >= 2) {
+            val clicked = try {
+                NaviAccessibilityService.instance?.clickMelonPlayButton() == true
+            } catch (t: Throwable) {
+                Log.i(TAG, "Melon auto-play: 재생 버튼 클릭 오류 ${t.javaClass.simpleName}")
+                false
+            }
+            if (clicked) {
+                autoPlayClickedAt = attempt
+                Log.i(TAG, "Melon auto-play: 재생 버튼 클릭 완료 (시도 $attempt)")
+            }
+        }
+
+        if (attempt < AUTO_PLAY_MAX_ATTEMPTS) {
+            Log.i(TAG, "Melon auto-play: ${attempt}차 전송 완료 → ${AUTO_PLAY_RETRY_INTERVAL_MS}ms 뒤 재시도")
+            main.postDelayed({ autoPlayStep(token, attempt + 1) }, AUTO_PLAY_RETRY_INTERVAL_MS)
         } else {
-            Log.i(TAG, "Melon auto-play: 2차 전송 완료 (마지막)")
+            Log.i(TAG, "Melon auto-play: 최대 시도(${AUTO_PLAY_MAX_ATTEMPTS}회) 종료")
         }
     }
 
