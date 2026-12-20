@@ -34,6 +34,7 @@ object BleNaviManager {
     private const val TEXT_TAG = "TEXT"
     private const val MEDIA_TAG = "MEDIA"
     private const val LYRIC_TAG = "LYRIC"
+    private const val LYRIC_PACKET_MAX_BYTES = 200   // 요청 MTU 256(한 번에 253바이트)에서 여유를 둔 한계
 
     private var appContext: Context? = null
     private var bluetoothGatt: BluetoothGatt? = null
@@ -458,10 +459,35 @@ object BleNaviManager {
         writeRaw("MEDIA|${cleanField(title)}|${cleanField(artist)}|${if (playing) 1 else 0}|$posSec|$durSec", MEDIA_TAG)
     }
 
-    /** LYRIC|지금 가사 한 줄 (없으면 빈 값) */
-    fun sendLyric(context: Context, line: String) {
+    /** LYRIC|이전|지금|다음 (없으면 빈 값). 한 패킷이 200바이트를 넘지 않게 줄여서 보낸다. */
+    fun sendLyric(context: Context, line: String) = sendLyric(context, "", line, "")
+
+    fun sendLyric(context: Context, prev: String, current: String, next: String) {
         if (!isConnected || rxChar == null) return
-        writeRaw("LYRIC|${cleanField(line)}", LYRIC_TAG)
+        var p = cleanField(prev)
+        var c = cleanField(current)
+        var n = cleanField(next)
+        var packet = "LYRIC|$p|$c|$n"
+        // writeChar는 MTU로 쪼개지지 않으므로(요청 MTU 256 → 253바이트) 200바이트를 넘으면 긴 줄부터 줄인다
+        while (packet.toByteArray(Charsets.UTF_8).size > LYRIC_PACKET_MAX_BYTES) {
+            if (p.length >= c.length && p.length >= n.length && p.isNotEmpty()) {
+                p = dropLastCodePoint(p)
+            } else if (n.length >= c.length && n.isNotEmpty()) {
+                n = dropLastCodePoint(n)
+            } else if (c.isNotEmpty()) {
+                c = dropLastCodePoint(c)
+            } else {
+                break
+            }
+            packet = "LYRIC|$p|$c|$n"
+        }
+        writeRaw(packet, LYRIC_TAG)
+    }
+
+    private fun dropLastCodePoint(s: String): String {
+        if (s.isEmpty()) return s
+        val cut = s.offsetByCodePoints(s.length, -1)
+        return s.substring(0, cut).trimEnd()
     }
 
     /** 앨범 커버 자리 표시로 돌리기 */

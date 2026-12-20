@@ -23,7 +23,7 @@ import java.util.concurrent.Executors
  * 멜론(없으면 재생 중인 다른 음악 앱)의 지금 재생 상태를 읽어 보드로 보낸다.
  *
  *  MEDIA|제목|아티스트|재생중(1/0)|현재초|전체초
- *  LYRIC|지금 가사 한 줄          (LRCLIB에서 받은 동기화 가사를 재생 위치에 맞춰 고른다)
+ *  LYRIC|이전|지금|다음       (LRCLIB에서 받은 동기화 가사를 재생 위치에 맞춰 고른다. 없으면 빈 값)
  *  IMGB|idx|total|base64         96x96 RGB565 앨범 커버 (곡이 바뀔 때 한 번만)
  *
  * 알림 접근 권한이 있어야 MediaSession 목록을 읽을 수 있다.
@@ -33,8 +33,9 @@ object NowPlayingManager {
     private const val TICK_MS = 150L
     private const val COVER_SIZE = 96
     private const val ART_WAIT_MS = 4000L
-    private const val LYRIC_MAX_CHARS = 40
+    private const val LYRIC_MAX_CHARS = 24
     private const val LYRIC_LEAD_MS = 0L
+    private const val LYRIC_GAP_CLEAR_MS = 12000L
 
     private var appContext: Context? = null
     private var component: ComponentName? = null
@@ -50,9 +51,10 @@ object NowPlayingManager {
     private var trackStartedMs = 0L
     private var artHandledForTrack = false
     private var lastMediaPacket = ""
-    private var lastLyric: String? = null
+    private var lastLyricKey: String? = null
 
     private var lyricLines: List<Pair<Long, String>> = emptyList()
+    private var lyricApprox = false          // 일반 가사를 곡 길이에 비례해 대충 배치한 경우
     private var lyricRequestKey = ""
     private var notificationArt: Bitmap? = null
 
@@ -83,7 +85,7 @@ object NowPlayingManager {
     fun onBleConnected() {
         // 다시 붙으면 지금 상태를 한 번 더 보낸다
         lastMediaPacket = ""
-        lastLyric = null
+        lastLyricKey = null
         artHandledForTrack = false
     }
 
@@ -125,6 +127,7 @@ object NowPlayingManager {
         val title = md.getString(MediaMetadata.METADATA_KEY_TITLE)?.trim().orEmpty()
         val artist = (md.getString(MediaMetadata.METADATA_KEY_ARTIST)
             ?: md.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST))?.trim().orEmpty()
+        val album = md.getString(MediaMetadata.METADATA_KEY_ALBUM)?.trim().orEmpty()
         val durationMs = md.getLong(MediaMetadata.METADATA_KEY_DURATION)
         val playing = ps?.state == PlaybackState.STATE_PLAYING
         var posMs = ps?.position ?: 0L
@@ -143,16 +146,18 @@ object NowPlayingManager {
             return
         }
 
-        val trackKey = "$title|$artist|$durSec"
+        val trackKey = "$title|$artist|$album|$durSec"
         if (trackKey != currentTrackKey) {
             currentTrackKey = trackKey
             trackStartedMs = SystemClock.elapsedRealtime()
             artHandledForTrack = false
             notificationArt = null
             lastMediaPacket = ""
-            lastLyric = null
+            lastLyricKey = null
+            lyricLines = emptyList()
+            lyricApprox = false
             lastTrackLabel = if (artist.isEmpty()) title else "$title · $artist"
-            requestLyrics(title, artist, durSec)
+            requestLyrics(title, artist, album, durSec)
         }
 
         // ---- MEDIA 패킷 (값이 바뀔 때만) ----
@@ -164,11 +169,12 @@ object NowPlayingManager {
 
         // ---- 앨범 커버 전송 생략 (사용자 요청: 빠른 반응 우선) ----
 
-        // ---- 가사 (BLE·렌더 지연 보정 위해 LYRIC_LEAD_MS만큼 먼저 띄운다) ----
-        val line = lyricAt(posMs + LYRIC_LEAD_MS).take(LYRIC_MAX_CHARS)
-        if (line != lastLyric) {
-            lastLyric = line
-            BleNaviManager.sendLyric(app, line)
+        // ---- 가사 3줄 (BLE·렌더 지연 보정 위해 LYRIC_LEAD_MS만큼 먼저 띄운다) ----
+        val win = lyricWindowAt(posMs + LYRIC_LEAD_MS)
+        val winKey = "${win.first}\u0001${win.second}\u0001${win.third}"
+        if (winKey != lastLyricKey) {
+            lastLyricKey = winKey
+            BleNaviManager.sendLyric(app, win.first, win.second, win.third)
         }
     }
 
@@ -176,13 +182,14 @@ object NowPlayingManager {
         currentTrackKey = ""
         lyricRequestKey = ""
         lyricLines = emptyList()
-        lastLyric = null
+        lyricApprox = false
+        lastLyricKey = null
         lastMediaPacket = "CLEARED"
         lastTrackLabel = ""
         artHandledForTrack = true
         notificationArt = null
         BleNaviManager.sendMedia(app, "", "", false, 0, 0)
-        BleNaviManager.sendLyric(app, "")
+        BleNaviManager.sendLyric(app, "", "", "")
         BleNaviManager.clearAlbumCover(app)
     }
 
@@ -215,7 +222,7 @@ object NowPlayingManager {
         if (best?.sessionToken != controller?.sessionToken) {
             controller = best
             lastMediaPacket = ""
-            lastLyric = null
+            lastLyricKey = null
         }
     }
 
@@ -271,24 +278,30 @@ object NowPlayingManager {
 
     // ---------------- 동기화 가사 (LRCLIB) ----------------
 
-    private fun requestLyrics(title: String, artist: String, durationSec: Int) {
-        val key = "$title|$artist|$durationSec"
+    private fun requestLyrics(title: String, artist: String, album: String, durationSec: Int) {
+        val key = "$title|$artist|$album|$durationSec"
         if (lyricRequestKey == key) return
         lyricRequestKey = key
         lyricLines = emptyList()
-        lastLyric = null
+        lyricApprox = false
+        lastLyricKey = null
         lyricExecutor.execute {
-            val parsed = try {
-                fetchLyrics(title, artist, durationSec)
+            val result = try {
+                fetchLyrics(title, artist, album, durationSec)
             } catch (t: Throwable) {
-                emptyList()
+                LyricResult(emptyList(), false)
             }
             main.post {
                 if (lyricRequestKey == key) {
-                    lyricLines = parsed
-                    lastLyric = null
+                    lyricLines = result.lines
+                    lyricApprox = result.approximate
+                    lastLyricKey = null
                     BleNaviManager.updateDebugLog(
-                        if (parsed.isEmpty()) "가사 없음: $title" else "가사 ${parsed.size}줄: $title"
+                        when {
+                            result.lines.isEmpty() -> "가사 없음: $title"
+                            result.approximate -> "가사(일반·시간 근사) ${result.lines.size}줄: $title"
+                            else -> "가사 ${result.lines.size}줄: $title"
+                        }
                     )
                 }
             }
@@ -303,52 +316,108 @@ object NowPlayingManager {
 
     private fun mainArtist(s: String): String {
         val first = s.split(',', '&', '×', '/').firstOrNull()?.trim().orEmpty()
-        // "비비 (BIBI)" 처럼 괄호 안에 영문명이 있으면 우선 뽑고, 아니면 앞 이름 사용
-        val m = Regex("\\(([A-Za-z0-9 .'-]{2,})\\)").find(first)
-        return m?.groupValues?.getOrNull(1)?.trim()
-            ?: first.replace(Regex("\\s*\\([^)]*\\)"), "").trim()
+        // "비비 (BIBI)"·"로제 (ROSÉ)" 처럼 괄호 안에 영문명이 있으면 우선 뽑고, 아니면 앞 이름 사용
+        val inner = Regex("\\(([^()]{2,})\\)").find(first)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+        if (inner.isNotEmpty() && inner.any { it in 'A'..'Z' || it in 'a'..'z' }) return inner
+        return first.replace(Regex("\\s*\\([^)]*\\)"), "").trim()
     }
 
-    private fun fetchLyrics(title: String, artist: String, durationSec: Int): List<Pair<Long, String>> {
+    /** 정규화 비교용: 꺾쇠·괄호 내용·" - ..." 꼬리를 지우고 소문자로 (영어 제목 검색 실패 방지) */
+    private fun normalizeKey(s: String): String {
+        return s.replace(Regex("<[^>]*>|＜[^＞]*＞"), " ")
+            .replace(Regex("[<>＜＞]"), " ")
+            .replace(Regex("[\\(\\[（【][^\\)\\]）】]*[\\)\\]）】]"), " ")
+            .replace(Regex("\\s+-\\s+.*$"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .lowercase()
+    }
+
+    /** 표시·전송용 가사 한 줄: 파이프·탭·줄바꿈을 공백으로 */
+    private fun cleanLyricLine(s: String): String =
+        s.replace('|', ' ').replace(Regex("[\\r\\n\\t]+"), " ").replace(Regex("\\s+"), " ").trim()
+
+    /** 24자 제한. 영어는 단어 중간에서 끊지 않고 마지막 공백에서 자른다. */
+    private fun lineForDisplay(raw: String): String {
+        val s = cleanLyricLine(raw)
+        if (s.length <= LYRIC_MAX_CHARS) return s
+        val head = s.substring(0, LYRIC_MAX_CHARS + 1)
+        val sp = head.lastIndexOf(' ')
+        if (sp >= 8) return head.substring(0, sp).trim()
+        return s.substring(0, LYRIC_MAX_CHARS).trim()
+    }
+
+    private data class LyricResult(val lines: List<Pair<Long, String>>, val approximate: Boolean)
+
+    private fun fetchLyrics(title: String, artist: String, album: String, durationSec: Int): LyricResult {
         val cTitle = cleanTitle(title).ifEmpty { title }
-        val noParenTitle = cTitle.replace(Regex("\\s*\\([^)]*\\)"), "").trim()
-        val parenSubTitle = Regex("\\(([^)]{2,})\\)").find(cTitle)?.groupValues?.getOrNull(1)?.trim().orEmpty()
         val cArtist = mainArtist(artist).ifEmpty { artist }
+        val nTitleClean = normalizeKey(cTitle).ifEmpty { normalizeKey(title) }
+        val nTitle = normalizeKey(title).ifEmpty { nTitleClean }
+        val nArtistClean = normalizeKey(cArtist).ifEmpty { normalizeKey(artist) }
+        val nArtist = normalizeKey(artist).ifEmpty { nArtistClean }
+        val nAlbum = normalizeKey(album)
 
-        val encArtist = URLEncoder.encode(artist, "UTF-8")
-        val encTitle = URLEncoder.encode(title, "UTF-8")
-        val encQ1 = URLEncoder.encode("$cTitle $cArtist".trim(), "UTF-8")
-        val encQ2 = URLEncoder.encode(cTitle, "UTF-8")
+        val enc = { s: String -> URLEncoder.encode(s, "UTF-8") }
 
-        val urls = ArrayList<String>()
+        // 검색 쌍: 멜론 메타 원문 → 괄호·feat 정리 → 소문자·기호 정규화
+        val pairs = ArrayList<Pair<String, String>>()
+        fun addPair(t: String, a: String) {
+            val tt = t.trim()
+            val aa = a.trim()
+            if (tt.isEmpty()) return
+            if (pairs.none { it.first.equals(tt, true) && it.second.equals(aa, true) }) pairs.add(tt to aa)
+        }
+        addPair(title, artist)
+        addPair(cTitle, cArtist)
+        addPair(nTitleClean, nArtistClean)
+        if (nTitle != nTitleClean) addPair(nTitle, nArtist)
+
+        val urls = LinkedHashSet<String>()
+        // 1) 곡 길이까지 맞춘 정확 조회 (/api/get) — 정확도가 가장 높다
         if (durationSec > 0) {
-            urls.add("https://lrclib.net/api/get?artist_name=$encArtist&track_name=$encTitle&duration=$durationSec")
-        } else {
-            urls.add("https://lrclib.net/api/get?artist_name=$encArtist&track_name=$encTitle")
+            for ((t, a) in pairs) {
+                if (a.isEmpty()) continue
+                urls.add("https://lrclib.net/api/get?artist_name=${enc(a)}&track_name=${enc(t)}&duration=$durationSec")
+            }
         }
-        urls.add("https://lrclib.net/api/search?artist_name=$encArtist&track_name=$encTitle")
-        if (cArtist.isNotEmpty()) {
-            urls.add("https://lrclib.net/api/search?q=$encQ1")
+        // 2) artist_name + track_name 검색 (/api/search)
+        for ((t, a) in pairs) {
+            if (a.isEmpty()) continue
+            urls.add("https://lrclib.net/api/search?artist_name=${enc(a)}&track_name=${enc(t)}")
         }
-        urls.add("https://lrclib.net/api/search?q=$encQ2")
-        if (noParenTitle.isNotEmpty() && noParenTitle != cTitle) {
-            urls.add("https://lrclib.net/api/search?q=" + URLEncoder.encode("$noParenTitle $cArtist".trim(), "UTF-8"))
-            urls.add("https://lrclib.net/api/search?q=" + URLEncoder.encode(noParenTitle, "UTF-8"))
+        // 3) 제목만으로 한 번 더 (가수 표기가 달라 못 찾는 경우)
+        if (nTitleClean.isNotEmpty()) {
+            urls.add("https://lrclib.net/api/search?q=${enc(nTitleClean)}")
+            urls.add("https://lrclib.net/api/search?q=${enc("$nTitleClean $nArtistClean".trim())}")
         }
-        if (parenSubTitle.isNotEmpty()) {
-            urls.add("https://lrclib.net/api/search?q=" + URLEncoder.encode("$parenSubTitle $cArtist".trim(), "UTF-8"))
+        // 4) 앨범명 포함 마지막 시도
+        if (nAlbum.isNotEmpty() && nTitleClean.isNotEmpty()) {
+            urls.add("https://lrclib.net/api/search?q=${enc("$nTitleClean $nAlbum")}")
         }
 
+        var plainFallback: String? = null
         for (u in urls) {
             val body = httpGet(u) ?: continue
-            val synced = extractSyncedLyrics(body, durationSec) ?: continue
-            val parsed = parseLrc(synced)
-            if (parsed.isNotEmpty()) return parsed
+            val synced = extractSyncedLyrics(body, durationSec)
+            if (synced != null) {
+                val parsed = parseLrc(synced)
+                if (parsed.isNotEmpty()) return LyricResult(parsed, false)
+            }
+            if (plainFallback == null) {
+                plainFallback = extractFieldLyrics(body, "plainLyrics", durationSec)
+            }
         }
-        return emptyList()
+        // 동기화 가사가 없으면 일반(비동기) 가사를 곡 길이에 비례해 배치해 보여 준다
+        if (plainFallback != null) {
+            val approx = parsePlainFallback(plainFallback, durationSec)
+            if (approx.isNotEmpty()) return LyricResult(approx, true)
+        }
+        return LyricResult(emptyList(), false)
     }
 
-    private fun extractSyncedLyrics(body: String, durationSec: Int): String? {
+    /** 응답(객체 또는 배열)에서 field(syncedLyrics/plainLyrics)를 꺼낸다. 배열은 곡 길이가 비슷한 것 우선. */
+    private fun extractFieldLyrics(body: String, field: String, durationSec: Int): String? {
         val text = body.trim()
         if (text.isEmpty()) return null
         return try {
@@ -358,7 +427,7 @@ object NowPlayingManager {
                 var bestDiff = Int.MAX_VALUE
                 for (i in 0 until arr.length()) {
                     val o = arr.optJSONObject(i) ?: continue
-                    val s = o.optString("syncedLyrics", "")
+                    val s = o.optString(field, "")
                     if (s.isBlank() || s == "null") continue
                     if (durationSec > 0) {
                         val d = o.optDouble("duration", -1.0)
@@ -376,12 +445,32 @@ object NowPlayingManager {
                 best
             } else {
                 val o = JSONObject(text)
-                val s = o.optString("syncedLyrics", "")
+                val s = o.optString(field, "")
                 if (s.isBlank() || s == "null") null else s
             }
         } catch (_: Throwable) {
             null
         }
+    }
+
+    private fun extractSyncedLyrics(body: String, durationSec: Int): String? =
+        extractFieldLyrics(body, "syncedLyrics", durationSec)
+
+    /** 일반 가사(시간 정보 없음)를 곡 앞 6% ~ 뒤 96% 구간에 고르게 배치한다. 길이를 모르면 쓰지 않는다. */
+    private fun parsePlainFallback(plain: String, durationSec: Int): List<Pair<Long, String>> {
+        if (durationSec <= 0) return emptyList()
+        val lines = plain.split('\n')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !(it.startsWith("[") && it.endsWith("]")) }
+            .map { cleanLyricLine(it) }
+            .filter { it.isNotEmpty() }
+        if (lines.isEmpty()) return emptyList()
+        val startMs = durationSec * 1000L * 6L / 100L
+        val endMs = durationSec * 1000L * 96L / 100L
+        val step = ((endMs - startMs).coerceAtLeast(1L)) / lines.size
+        val out = ArrayList<Pair<Long, String>>(lines.size)
+        for (i in lines.indices) out.add((startMs + step * i) to lines[i])
+        return out
     }
 
     private val tsRegex = Regex("\\[(\\d{1,3}):(\\d{1,2})(?:[.:](\\d{1,3}))?\\]")
@@ -411,9 +500,10 @@ object NowPlayingManager {
         return out
     }
 
-    private fun lyricAt(posMs: Long): String {
+    /** posMs까지 시작된 마지막 가사 줄 번호. 아직 첫 줄 전이면 -1. */
+    private fun lyricIndexAt(posMs: Long): Int {
         val lines = lyricLines
-        if (lines.isEmpty()) return ""
+        if (lines.isEmpty()) return -1
         var lo = 0
         var hi = lines.size - 1
         var found = -1
@@ -426,10 +516,28 @@ object NowPlayingManager {
                 hi = mid - 1
             }
         }
-        if (found < 0) return ""
-        // 간주처럼 12초 넘게 지난 가사는 화면에서 지운다
-        if (posMs - lines[found].first > 12000L) return ""
-        return lines[found].second
+        return found
+    }
+
+    /** (이전 줄, 지금 줄, 다음 줄). 간주처럼 12초 넘게 지난 줄은 지금 줄을 비우고 다음 줄만 남긴다. */
+    private fun lyricWindowAt(posMs: Long): Triple<String, String, String> {
+        val lines = lyricLines
+        if (lines.isEmpty()) return Triple("", "", "")
+        val idx = lyricIndexAt(posMs)
+        if (idx < 0) {
+            val next = lines.firstOrNull()?.let { lineForDisplay(it.second) } ?: ""
+            return Triple("", "", next)
+        }
+        // 일반 가사를 비례 배치한 경우는 줄 간격이 12초를 넘어도 지우지 않는다
+        val expired = !lyricApprox && posMs - lines[idx].first > LYRIC_GAP_CLEAR_MS
+        if (expired) {
+            val next = if (idx + 1 < lines.size) lineForDisplay(lines[idx + 1].second) else ""
+            return Triple("", "", next)
+        }
+        val cur = lineForDisplay(lines[idx].second)
+        val prev = if (idx - 1 >= 0) lineForDisplay(lines[idx - 1].second) else ""
+        val next = if (idx + 1 < lines.size) lineForDisplay(lines[idx + 1].second) else ""
+        return Triple(prev, cur, next)
     }
 
     private fun httpGet(url: String): String? {
@@ -480,7 +588,7 @@ object NowPlayingManager {
             } catch (_: Throwable) {
             }
             lastMediaPacket = ""
-            lastLyric = null
+            lastLyricKey = null
         }
     }
 }
