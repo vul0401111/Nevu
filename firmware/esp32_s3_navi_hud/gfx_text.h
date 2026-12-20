@@ -263,6 +263,10 @@ void drawKoreanCenteredAtPct(const String &txt, int cx, int y, int pct, uint16_t
     uint32_t offset = pgm_read_dword(&g->offset);
     uint8_t w = pgm_read_byte(&g->w);
     uint8_t h = pgm_read_byte(&g->h);
+    if (w == 0 || h == 0) {   // 공백 등 빈 글리프: 비트맵 없음(그리지 않고 전진만)
+      cursorX += advVal;
+      continue;
+    }
     int8_t xOff = (int8_t)pgm_read_byte(&g->xOff);
     int8_t yOff = (int8_t)pgm_read_byte(&g->yOff);
 
@@ -276,9 +280,11 @@ void drawKoreanCenteredAtPct(const String &txt, int cx, int y, int pct, uint16_t
     for (int row = 0; row < gh; row++) {
       int srcY = row * 100 / pct;
       if (srcY >= h) srcY = h - 1;
+      if (srcY < 0) srcY = 0;
       for (int col = 0; col < gw; col++) {
         int srcX = col * 100 / pct;
         if (srcX >= w) srcX = w - 1;
+        if (srcX < 0) srcX = 0;
         uint32_t pIdx = (uint32_t)srcY * w + srcX;
         uint8_t byteVal = pgm_read_byte(&KR_BITMAPS[offset + (pIdx >> 1)]);
         uint8_t a = (pIdx & 1) ? (byteVal & 0x0F) : (byteVal >> 4);

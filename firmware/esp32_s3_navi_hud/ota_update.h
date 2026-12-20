@@ -37,7 +37,7 @@
 #define OTA_HAS_SHA256 0
 #endif
 
-#define FW_VERSION "1.0.3"
+#define FW_VERSION "1.0.4"
 
 // GitHub Pages 직행 HTTPS 주소 (리다이렉트 없음). NVS의 "url" 키로 바꿀 수 있다.
 static const char *OTA_DEFAULT_VERSION_URL = "https://vul0401111.github.io/Nevu/fw/version.json";
