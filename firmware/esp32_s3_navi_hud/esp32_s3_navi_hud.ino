@@ -256,6 +256,7 @@ void loop() {
     portEXIT_CRITICAL(&naviMux);
   }
 
+  static uint8_t bootLaunchPending = 0;   // 0=없음, 1=MELON, 2=Tmap (화면을 다 그린 뒤 전송)
   bool naviReady = false;
   bool melonReady = false;
   NaviState snapshot;
@@ -291,6 +292,18 @@ void loop() {
     renderHud(snapshot);
   }
 
+  // ---- BOOT 버튼으로 바꾼 화면을 다 그린 뒤 폰에 앱 실행 명령을 보낸다 ----
+  if (bootLaunchPending != 0) {
+    uint8_t which = bootLaunchPending;
+    bootLaunchPending = 0;
+    delay(10);   // 화면 플러시가 끝난 뒤 BLE 알림을 보낸다
+    if (which == 1) {
+      sendBoardCmd("CMD|LAUNCH_MELON\n");
+    } else {
+      sendBoardCmd("CMD|LAUNCH_TMAP\n");
+    }
+  }
+
   // ---- BOOT 버튼(GPIO 0): 내비 ↔ 멜론 화면 전환 ----
   static bool lastBtnReading = HIGH;
   static bool btnState = HIGH;
@@ -308,10 +321,12 @@ void loop() {
         lastCmdSentMs = millis();
         if (screenMode == SCREEN_NAVI) {
           screenMode = SCREEN_MELON;
-          sendBoardCmd("CMD|LAUNCH_MELON\n");
+          bootLaunchPending = 1;
+          Serial.println("BOOT -> MELON");
         } else {
           screenMode = SCREEN_NAVI;
-          sendBoardCmd("CMD|LAUNCH_TMAP\n");
+          bootLaunchPending = 2;
+          Serial.println("BOOT -> NAVI");
         }
         portENTER_CRITICAL(&naviMux);
         navi.dirty = true;
@@ -321,14 +336,20 @@ void loop() {
     }
   }
 
-  // ---- 멜론 화면 터치 (CST9217, 50ms 간격 폴링 + 연속 오류 시 자동 중지) ----
+  // ---- 멜론 화면 터치 (CST9217, TP_INT LOW일 때만 100ms 간격 폴링 + 연속 오류 시 자동 중지) ----
   static bool touchWasDown = false;
   static unsigned long lastTapMs = 0;
   static unsigned long lastTouchPollMs = 0;
   static uint8_t tpErrCount = 0;
   if (tpReady && screenMode == SCREEN_MELON && bleConnected) {
     unsigned long nowMs = millis();
-    if (nowMs - lastTouchPollMs >= 50) {
+    if (digitalRead(TP_INT) == HIGH) {
+      // 터치가 없으면 CST9217 공유 I2C 버스(AXP2101·IMU와 공유)에 아무 트랜잭션도 하지 않는다.
+      // 상시 50ms 폴링이 I2C를 붙잡아 BLE가 끊기던 문제를 막는다.
+      touchWasDown = false;
+      tpErrCount = 0;
+    } else if (nowMs - lastTouchPollMs >= 100) {
+      // 터치 중(TP_INT LOW)일 때만 100ms 간격으로 읽는다 — AXP2101/IMU 공유 I2C 버스 보호 및 BLE 안정화
       lastTouchPollMs = nowMs;
       int16_t xs[2] = { 0 };
       int16_t ys[2] = { 0 };

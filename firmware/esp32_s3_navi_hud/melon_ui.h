@@ -96,7 +96,8 @@ void drawMelonButtons(bool playing) {
 
   // 재생 / 일시정지 (초록 링 + 흰색 아이콘)
   canvas->fillCircle(233, by, 34, playFill);
-  drawArcBand(233, by, 33, 0.0f, 360.0f, COL_MELON, 3);
+  // 360° drawArcBand는 fillCircle 720번을 돌아 BLE 스택을 굶길 수 있으므로 동심원 3개로 그린다
+  for (int rr = 32; rr <= 34; rr++) canvas->drawCircle(233, by, rr, COL_MELON);
   if (playing) {
     canvas->fillRoundRect(223, by - 12, 6, 24, 2, RGB565_WHITE);
     canvas->fillRoundRect(237, by - 12, 6, 24, 2, RGB565_WHITE);
@@ -113,7 +114,8 @@ void renderMelon(const MelonState &m) {
   canvas->drawCircle(CX, CY, 231, COL_RIM);
 
   // 재생 진행 링 (베젤에서 안쪽으로 당겨 깔끔하게 표시)
-  drawArcBand(CX, CY, 222, 0.0f, 360.0f, COL_GAUGE_BG, 6);
+  // 바탕 링은 360° drawArcBand(fillCircle 720번) 대신 동심원 7개로 빠르게 그린다 (BLE 스택 CPU 기아 방지)
+  for (int rr = 219; rr <= 225; rr++) canvas->drawCircle(CX, CY, rr, COL_GAUGE_BG);
   float ratio = 0.0f;
   if (m.durSec > 0) {
     ratio = (float)m.posSec / (float)m.durSec;
@@ -154,25 +156,33 @@ void renderMelon(const MelonState &m) {
     } else {
       lyricTwoLines = true;
       // 공백 기준으로 앞줄을 채워 2줄로 나눈다 (아래줄은 y 212까지)
+      int len = (int)m.lyric.length();
       int splitPos = -1;
-      for (size_t i = 0; i < m.lyric.length(); i++) {
+      for (int i = 0; i < len; i++) {
         if (m.lyric[i] == ' ') {
-          if (krWidth(m.lyric.substring(0, i)) <= maxLyricW) splitPos = (int)i;
+          if (krWidth(m.lyric.substring(0, i)) <= maxLyricW) splitPos = i;
           else break;
         }
       }
-      if (splitPos < 0) {
-        splitPos = (int)(m.lyric.length() / 2);
+      // 잘못된 위치(0·끝·범위 밖)면 중간으로 대체하고 UTF-8 글자 경계로 맞춘다
+      if (splitPos <= 0 || splitPos >= len) {
+        splitPos = len / 2;
         while (splitPos > 0 && ((uint8_t)m.lyric[splitPos] & 0xC0) == 0x80) splitPos--;
       }
+      if (splitPos < 0) splitPos = 0;
+      if (splitPos > len) splitPos = len;
       String l1 = m.lyric.substring(0, splitPos);
-      String l2 = m.lyric.substring(splitPos);
+      String l2 = (splitPos < len) ? m.lyric.substring(splitPos) : String("");
       l1.trim();
       l2.trim();
-      l1 = fitKrText(l1, maxLyricW);
-      l2 = fitKrText(l2, maxLyricW);
-      drawKoreanCenteredAtPct(l1, CX, 174, 100, COL_LYRIC, COL_BG);
-      drawKoreanCenteredAtPct(l2, CX, 212, 100, COL_LYRIC, COL_BG);
+      if (l1.length() > 0) {
+        l1 = fitKrText(l1, maxLyricW);
+        drawKoreanCenteredAtPct(l1, CX, 174, 100, COL_LYRIC, COL_BG);
+      }
+      if (l2.length() > 0) {
+        l2 = fitKrText(l2, maxLyricW);
+        drawKoreanCenteredAtPct(l2, CX, 212, 100, COL_LYRIC, COL_BG);
+      }
     }
   }
   if (m.lyricNext.length() > 0) {
