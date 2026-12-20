@@ -697,9 +697,8 @@ object NowPlayingManager {
         val app = appContext ?: return
         try {
             val am = app.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-            val now = SystemClock.uptimeMillis()
-            am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY))
-            am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY))
+            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY))
+            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY))
             Log.i(TAG, "Melon auto-play: KEYCODE_MEDIA_PLAY dispatch")
         } catch (t: Throwable) {
             Log.i(TAG, "Melon auto-play: dispatchMediaKeyEvent 실패 ${t.javaClass.simpleName}")
