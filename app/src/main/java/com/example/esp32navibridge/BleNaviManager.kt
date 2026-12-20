@@ -34,6 +34,7 @@ object BleNaviManager {
     private const val TEXT_TAG = "TEXT"
     private const val MEDIA_TAG = "MEDIA"
     private const val LYRIC_TAG = "LYRIC"
+    private const val OTA_TAG = "OTA"
     private const val LYRIC_PACKET_MAX_BYTES = 200   // 요청 MTU 256(한 번에 253바이트)에서 여유를 둔 한계
 
     private var appContext: Context? = null
@@ -88,6 +89,8 @@ object BleNaviManager {
 
     var onStatusChanged: ((String) -> Unit)? = null
     var onDebugLogChanged: ((String) -> Unit)? = null
+    /** 보드가 TX로 보낸 OK|... / ERR|... 응답 한 줄을 MainActivity로 전달한다 */
+    var onOtaResponse: ((String) -> Unit)? = null
     var lastDebugLog: String = "아직 읽은 내비 화면 없음"
         private set
 
@@ -411,41 +414,99 @@ object BleNaviManager {
     }
 
     private fun handleBoardCommand(raw: String) {
-        val msg = raw.trim()
-        when {
-            msg.contains("CMD|MEDIA_TOGGLE") -> {
-                clearMediaBacklog()
-                NowPlayingManager.toggle()
-                updateDebugLog("보드 터치 → 재생/일시정지")
+        // 보드가 여러 줄을 한 번에 보내거나 \n/\r\n이 섞여도 줄 단위로 처리한다.
+        for (line in raw.split('\n', '\r')) {
+            val msg = line.trim()
+            if (msg.isEmpty()) continue
+            // ---- 무선 업데이트(OTA) 응답: OK|... / ERR|... ----
+            if (msg.startsWith("OK|") || msg.startsWith("ERR|")) {
+                updateDebugLog("보드 응답: $msg")
+                handler.post { onOtaResponse?.invoke(msg) }
+                continue
             }
-            msg.contains("CMD|MEDIA_NEXT") -> {
-                clearMediaBacklog()
-                NowPlayingManager.next()
-                updateDebugLog("보드 터치 → 다음 곡")
-            }
-            msg.contains("CMD|MEDIA_PREV") -> {
-                clearMediaBacklog()
-                NowPlayingManager.prev()
-                updateDebugLog("보드 터치 → 이전 곡")
-            }
-            msg.contains("CMD|LAUNCH_MELON") || msg.contains("CMD|LAUNCH_TMAP") -> {
-                val isMelon = msg.contains("CMD|LAUNCH_MELON")
-                val targetPkg = if (isMelon) "com.iloen.melon" else "com.skt.tmap.ku"
-                val label = if (isMelon) "멜론" else "티맵"
-                handler.post {
-                    val ok = NaviAccessibilityService.instance?.launchPackage(targetPkg) ?: false
-                    if (!ok) {
-                        val ctx = appContext
-                        val intent = ctx?.packageManager?.getLaunchIntentForPackage(targetPkg)
-                        if (intent != null && ctx != null) {
-                            intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-                            ctx.startActivity(intent)
+            when {
+                msg.contains("CMD|MEDIA_TOGGLE") -> {
+                    clearMediaBacklog()
+                    NowPlayingManager.toggle()
+                    updateDebugLog("보드 터치 → 재생/일시정지")
+                }
+                msg.contains("CMD|MEDIA_NEXT") -> {
+                    clearMediaBacklog()
+                    NowPlayingManager.next()
+                    updateDebugLog("보드 터치 → 다음 곡")
+                }
+                msg.contains("CMD|MEDIA_PREV") -> {
+                    clearMediaBacklog()
+                    NowPlayingManager.prev()
+                    updateDebugLog("보드 터치 → 이전 곡")
+                }
+                msg.contains("CMD|LAUNCH_MELON") || msg.contains("CMD|LAUNCH_TMAP") -> {
+                    val isMelon = msg.contains("CMD|LAUNCH_MELON")
+                    val targetPkg = if (isMelon) "com.iloen.melon" else "com.skt.tmap.ku"
+                    val label = if (isMelon) "멜론" else "티맵"
+                    handler.post {
+                        val ok = NaviAccessibilityService.instance?.launchPackage(targetPkg) ?: false
+                        if (!ok) {
+                            val ctx = appContext
+                            val intent = ctx?.packageManager?.getLaunchIntentForPackage(targetPkg)
+                            if (intent != null && ctx != null) {
+                                intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+                                ctx.startActivity(intent)
+                            }
                         }
+                        updateDebugLog("보드 버튼 → $label 실행")
                     }
-                    updateDebugLog("보드 버튼 → $label 실행")
                 }
             }
         }
+    }
+
+    // ---------------- 보드 무선 업데이트 (OTA) ----------------
+    // 펌웨어 ota_update.h 프로토콜:
+    //   OTA|SETWIFI|ssid|pass  → OK|WIFI_SAVED / ERR|WIFI_FORMAT
+    //   OTA|CLEARWIFI          → OK|WIFI_CLEARED
+    //   OTA|START              → 저장된 Wi-Fi로 즉시 업데이트
+    //   OTA|START|ssid|pass    → Wi-Fi 저장 후 즉시 업데이트
+    // 비밀번호는 디버그 로그에 절대 남기지 않는다(마스킹).
+
+    /** '|'·줄바꿈이 들어간 값은 보드 프로토콜을 깨뜨리므로 null을 돌려준다 */
+    private fun otaFieldOrNull(value: String): String? {
+        val v = value.trim()
+        if (v.any { it == '|' || it == '\n' || it == '\r' }) return null
+        return v
+    }
+
+    fun sendOtaSetWifi(ssid: String, pass: String): Boolean {
+        val s = otaFieldOrNull(ssid) ?: return false
+        val p = otaFieldOrNull(pass) ?: return false
+        if (s.isEmpty()) return false
+        if (!isConnected || rxChar == null) return false
+        writeRaw("OTA|SETWIFI|$s|$p", OTA_TAG)
+        updateDebugLog("전송: OTA|SETWIFI|$s|****")
+        return true
+    }
+
+    fun sendOtaClearWifi(): Boolean {
+        if (!isConnected || rxChar == null) return false
+        writeRaw("OTA|CLEARWIFI", OTA_TAG)
+        updateDebugLog("전송: OTA|CLEARWIFI")
+        return true
+    }
+
+    /** ssid가 비어 있으면 보드에 저장된 Wi-Fi로 OTA|START만 보낸다 */
+    fun sendOtaStart(ssid: String?, pass: String?): Boolean {
+        if (!isConnected || rxChar == null) return false
+        val s = ssid?.let { otaFieldOrNull(it) }
+        val p = pass?.let { otaFieldOrNull(it) }
+        if (s == null || p == null) return false
+        if (s.isEmpty()) {
+            writeRaw("OTA|START", OTA_TAG)
+            updateDebugLog("전송: OTA|START")
+        } else {
+            writeRaw("OTA|START|$s|$p", OTA_TAG)
+            updateDebugLog("전송: OTA|START|$s|****")
+        }
+        return true
     }
 
     // ---------------- 멜론 플레이어 ----------------
@@ -704,7 +765,7 @@ object BleNaviManager {
             synchronized(queueLock) { writeQueue.addFirst(next) }
         }
         val waitMs = if (ok) {
-            if (next.tag == TEXT_TAG || next.tag == MEDIA_TAG || next.tag == LYRIC_TAG) 12L else 22L
+            if (next.tag == TEXT_TAG || next.tag == MEDIA_TAG || next.tag == LYRIC_TAG || next.tag == OTA_TAG) 12L else 22L
         } else 50L
         handler.postDelayed({
             writing = false

@@ -2,20 +2,28 @@ package com.example.esp32navibridge
 
 import android.Manifest
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.Typeface
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.text.InputType
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import com.google.android.material.card.MaterialCardView
 
 class MainActivity : ComponentActivity() {
 
@@ -24,6 +32,12 @@ class MainActivity : ComponentActivity() {
     private lateinit var nowPlayingView: TextView
     private lateinit var notiBtn: Button
     private lateinit var captureBtn: Button
+    private lateinit var otaSsidEdit: EditText
+    private lateinit var otaPassEdit: EditText
+    private lateinit var otaStatusView: TextView
+
+    // Wi-Fi 정보는 이 기기의 앱 전용 저장소(private)에만 보관한다
+    private val otaPrefs by lazy { getSharedPreferences("ota_wifi", Context.MODE_PRIVATE) }
 
     private val uiHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val nowPlayingTick = object : Runnable {
@@ -163,8 +177,94 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        val scroll = ScrollView(this).apply {
+        // ---- 보드 무선 업데이트 (OTA) 카드 ----
+        val otaTitle = TextView(this).apply {
+            text = "보드 무선 업데이트 (OTA)"
+            textSize = 18f
+            setTypeface(typeface, Typeface.BOLD)
+        }
+
+        val otaHint = TextView(this).apply {
+            text = "보드에 OTA 펌웨어를 USB로 한 번 올린 뒤 사용할 수 있어요."
+            textSize = 13f
+            setPadding(0, 8, 0, 16)
+        }
+
+        otaSsidEdit = EditText(this).apply {
+            hint = "Wi-Fi 이름 (SSID)"
+            inputType = InputType.TYPE_CLASS_TEXT
+            setSingleLine(true)
+            textSize = 15f
+            setText(otaPrefs.getString("ssid", "") ?: "")
+        }
+
+        otaPassEdit = EditText(this).apply {
+            hint = "Wi-Fi 비밀번호"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine(true)
+            textSize = 15f
+            setText(otaPrefs.getString("pass", "") ?: "")
+        }
+
+        val btnOtaSave = Button(this).apply {
+            text = "와이파이 저장"
+            setOnClickListener { onOtaSaveWifi() }
+        }
+
+        val btnOtaStart = Button(this).apply {
+            text = "보드 업데이트"
+            setOnClickListener { onOtaBoardUpdate() }
+        }
+
+        val btnOtaClear = Button(this).apply {
+            text = "와이파이 지우기"
+            textSize = 13f
+            backgroundTintList = ColorStateList.valueOf(Color.TRANSPARENT)
+            setOnClickListener { onOtaClearWifi() }
+        }
+
+        otaStatusView = TextView(this).apply {
+            text = "보드 무선 업데이트 대기 중"
+            textSize = 14f
+            setPadding(0, 16, 0, 0)
+        }
+
+        val otaInner = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(otaTitle)
+            addView(otaHint)
+            addView(otaSsidEdit)
+            addView(otaPassEdit)
+            addView(btnOtaSave)
+            addView(btnOtaStart)
+            addView(btnOtaClear)
+            addView(otaStatusView)
+        }
+
+        val otaCard = MaterialCardView(this).apply {
+            radius = 24f
+            cardElevation = 0f
+            setContentPadding(32, 24, 32, 24)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = 24 }
+            addView(otaInner)
+        }
+
+        val scrollContent = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(otaCard)
             addView(debugView)
+        }
+
+        val scroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+            addView(scrollContent)
         }
 
         layout.addView(statusView)
@@ -184,7 +284,96 @@ class MainActivity : ComponentActivity() {
         BleNaviManager.onDebugLogChanged = { msg ->
             debugView.text = msg
         }
+        BleNaviManager.onOtaResponse = { msg ->
+            val text = when (msg) {
+                "OK|WIFI_SAVED" -> "보드에 와이파이 저장됨"
+                "OK|WIFI_CLEARED" -> "보드의 와이파이 설정 삭제됨"
+                "ERR|WIFI_FORMAT" -> "보드가 와이파이 형식을 거부했습니다 (SSID·비밀번호 확인)"
+                else -> if (msg.startsWith("OK|")) "보드 응답: ${msg.removePrefix("OK|")}" else "보드 오류: ${msg.removePrefix("ERR|")}"
+            }
+            if (::otaStatusView.isInitialized) showOtaStatus(text)
+        }
         ScreenCaptureManager.addStateListener(captureStateListener)
+    }
+
+    // ---- 보드 무선 업데이트 (OTA) ----
+
+    private fun showOtaStatus(msg: String) {
+        if (::otaStatusView.isInitialized) otaStatusView.text = msg
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    }
+
+    /** 입력값 검증. 문제가 없으면 null, 있으면 안내 문구를 돌려준다 */
+    private fun otaValidationError(ssid: String, pass: String): String? {
+        if (ssid.isEmpty()) return "Wi-Fi 이름(SSID)을 입력해 주세요"
+        if (ssid.contains('|') || pass.contains('|')) return "Wi-Fi 이름·비밀번호에는 | 문자를 쓸 수 없습니다"
+        if (ssid.contains('\n') || ssid.contains('\r') || pass.contains('\n') || pass.contains('\r')) {
+            return "Wi-Fi 이름·비밀번호에는 줄바꿈을 쓸 수 없습니다"
+        }
+        return null
+    }
+
+    private fun onOtaSaveWifi() {
+        val ssid = otaSsidEdit.text.toString().trim()
+        val pass = otaPassEdit.text.toString().trim()
+        val err = otaValidationError(ssid, pass)
+        if (err != null) {
+            showOtaStatus(err)
+            return
+        }
+        otaPrefs.edit().putString("ssid", ssid).putString("pass", pass).apply()
+        if (!BleNaviManager.isEspConnected()) {
+            showOtaStatus("폰에 저장됨 · 먼저 보드와 블루투스로 연결해 주세요")
+            return
+        }
+        if (BleNaviManager.sendOtaSetWifi(ssid, pass)) {
+            showOtaStatus("보드에 와이파이 저장 요청을 보냈어요...")
+        } else {
+            showOtaStatus("와이파이 정보를 보낼 수 없습니다 (SSID·비밀번호 확인)")
+        }
+    }
+
+    private fun onOtaBoardUpdate() {
+        if (!BleNaviManager.isEspConnected()) {
+            showOtaStatus("먼저 보드와 블루투스로 연결해 주세요")
+            return
+        }
+        val ssid = otaSsidEdit.text.toString().trim()
+        val pass = otaPassEdit.text.toString().trim()
+        if (ssid.isNotEmpty()) {
+            val err = otaValidationError(ssid, pass)
+            if (err != null) {
+                showOtaStatus(err)
+                return
+            }
+            otaPrefs.edit().putString("ssid", ssid).putString("pass", pass).apply()
+            if (BleNaviManager.sendOtaStart(ssid, pass)) {
+                showOtaStatus("업데이트 확인 시작됨 (보드 화면을 확인하세요)")
+            } else {
+                showOtaStatus("업데이트 명령을 보낼 수 없습니다")
+            }
+        } else {
+            if (BleNaviManager.sendOtaStart(null, null)) {
+                showOtaStatus("업데이트 확인 시작됨 (보드 화면을 확인하세요)")
+            } else {
+                showOtaStatus("업데이트 명령을 보낼 수 없습니다")
+            }
+        }
+    }
+
+    private fun onOtaClearWifi() {
+        otaPrefs.edit().clear().apply()
+        otaSsidEdit.setText("")
+        otaPassEdit.setText("")
+        if (!BleNaviManager.isEspConnected()) {
+            showOtaStatus("폰에 저장된 와이파이를 지웠어요 · 보드와 연결되면 다시 눌러 지워주세요")
+            return
+        }
+        if (BleNaviManager.sendOtaClearWifi()) {
+            showOtaStatus("보드의 와이파이 설정 삭제 요청을 보냈어요...")
+        } else {
+            showOtaStatus("삭제 명령을 보낼 수 없습니다")
+        }
     }
 
     override fun onResume() {
@@ -224,6 +413,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         ScreenCaptureManager.removeStateListener(captureStateListener)
+        BleNaviManager.onOtaResponse = null
         super.onDestroy()
     }
 
