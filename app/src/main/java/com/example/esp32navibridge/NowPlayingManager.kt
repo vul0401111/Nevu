@@ -2,6 +2,7 @@ package com.example.esp32navibridge
 
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.media.AudioManager
 import android.media.MediaMetadata
@@ -11,6 +12,7 @@ import android.media.session.PlaybackState
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import android.view.KeyEvent
 import org.json.JSONArray
 import org.json.JSONObject
@@ -29,7 +31,12 @@ import java.util.concurrent.Executors
  * 알림 접근 권한이 있어야 MediaSession 목록을 읽을 수 있다.
  */
 object NowPlayingManager {
+    private const val TAG = "NevuNowPlaying"
     private const val PKG_MELON = "com.iloen.melon"
+    // 활성 세션이 없을 때 멜론을 실행하고 첫 재생 명령을 보낼 때까지 기다리는 시간
+    private const val AUTO_PLAY_FIRST_DELAY_MS = 1500L
+    // 첫 명령 뒤에도 아직 재생 중이 아니면 한 번 더 보내는 간격 (총 약 3초)
+    private const val AUTO_PLAY_RETRY_DELAY_MS = 1500L
     private const val TICK_MS = 150L
     private const val COVER_SIZE = 96
     private const val ART_WAIT_MS = 4000L
@@ -60,6 +67,8 @@ object NowPlayingManager {
 
     private var started = false
     private var lastScanMs = 0L
+    // 멜론 자동 실행 뒤 예약된 재생 시도를 무효화하는 토큰 (새 버튼 입력·다른 명령이 오면 증가)
+    private var autoPlayToken = 0
 
     var lastTrackLabel: String = ""
         private set
@@ -565,30 +574,156 @@ object NowPlayingManager {
 
     // ---------------- 보드 터치 버튼 -> 폰 재생 제어 ----------------
 
-    fun toggle() = sendKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
-    fun next() = sendKey(KeyEvent.KEYCODE_MEDIA_NEXT)
-    fun prev() = sendKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+    fun toggle() = main.post { handleToggle() }
+    fun next() = main.post {
+        autoPlayToken++
+        sendKey(KeyEvent.KEYCODE_MEDIA_NEXT)
+    }
+    fun prev() = main.post {
+        autoPlayToken++
+        sendKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+    }
+
+    /**
+     * 재생 버튼:
+     *  - 활성 미디어 세션(멜론이나 지금 재생/일시정지 중인 다른 음악 앱)이 있으면 기존처럼 재생/일시정지.
+     *  - 세션이 없으면(멜론을 아직 안 켰거나 스와이프로 닫은 경우) 멜론을 실행한 뒤 재생을 보낸다.
+     */
+    private fun handleToggle() {
+        autoPlayToken++  // 앞서 예약된 자동 재생 시도 취소
+        refreshSessions()
+        val c = controller
+        if (isLiveSession(c)) {
+            toggleOnController(c!!)
+            return
+        }
+        Log.i(TAG, "MEDIA_TOGGLE: 활성 미디어 세션 없음 → 멜론 자동 실행")
+        BleNaviManager.updateDebugLog("재생 버튼 → 멜론 자동 실행")
+        startMelonAutoPlay()
+    }
+
+    /** STATE_NONE(세션 종료)이 아닌 컨트롤러를 살아 있는 세션으로 본다. */
+    private fun isLiveSession(c: MediaController?): Boolean {
+        if (c == null) return false
+        val state = c.playbackState?.state ?: return false
+        return state != PlaybackState.STATE_NONE
+    }
+
+    private fun toggleOnController(c: MediaController) {
+        try {
+            if (c.playbackState?.state == PlaybackState.STATE_PLAYING) {
+                c.transportControls.pause()
+                Log.i(TAG, "MEDIA_TOGGLE: pause ${c.packageName}")
+            } else {
+                c.transportControls.play()
+                Log.i(TAG, "MEDIA_TOGGLE: play ${c.packageName}")
+            }
+        } catch (t: Throwable) {
+            Log.i(TAG, "MEDIA_TOGGLE: transportControls 실패 ${t.javaClass.simpleName}")
+        }
+        lastMediaPacket = ""
+        lastLyricKey = null
+    }
+
+    private fun startMelonAutoPlay() {
+        val app = appContext ?: return
+        val token = ++autoPlayToken
+        if (!launchMelon(app)) {
+            Log.i(TAG, "Melon 자동 실행 실패: 실행 인텐트 없음")
+            BleNaviManager.updateDebugLog("멜론 실행 실패")
+            return
+        }
+        Log.i(TAG, "Melon 자동 실행 요청 완료 → ${AUTO_PLAY_FIRST_DELAY_MS}ms 뒤 재생 전송")
+        main.postDelayed({ autoPlayStep(token, attempt = 1) }, AUTO_PLAY_FIRST_DELAY_MS)
+    }
+
+    private fun launchMelon(app: Context): Boolean {
+        // 접근성 서비스가 살아 있으면 그쪽 startActivity가 백그라운드 액티비티 시작 제한을 받지 않는다
+        try {
+            val svc = NaviAccessibilityService.instance
+            if (svc != null && svc.launchPackage(PKG_MELON, Intent.FLAG_ACTIVITY_SINGLE_TOP)) {
+                Log.i(TAG, "Melon launch via accessibility service")
+                return true
+            }
+        } catch (t: Throwable) {
+            Log.i(TAG, "Melon accessibility launch 실패: ${t.javaClass.simpleName}")
+        }
+        val intent = app.packageManager.getLaunchIntentForPackage(PKG_MELON)
+        if (intent == null) {
+            Log.i(TAG, "Melon launch intent null (설치 안 됨?)")
+            return false
+        }
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        return try {
+            app.startActivity(intent)
+            Log.i(TAG, "Melon launch via startActivity")
+            true
+        } catch (t: Throwable) {
+            Log.i(TAG, "Melon startActivity 실패: ${t.javaClass.simpleName}")
+            false
+        }
+    }
+
+    private fun autoPlayStep(token: Int, attempt: Int) {
+        if (token != autoPlayToken) return
+        refreshSessions()
+        // 새로 올라온 멜론 세션(없으면 살아 있는 다른 세션)에 직접 재생을 보낸다
+        val melon = controller?.takeIf { it.packageName == PKG_MELON && isLiveSession(it) }
+            ?: controller?.takeIf { isLiveSession(it) }
+        if (melon?.playbackState?.state == PlaybackState.STATE_PLAYING) {
+            Log.i(TAG, "Melon auto-play: 이미 재생 중 (시도 $attempt)")
+            return
+        }
+        if (melon != null) {
+            try {
+                melon.transportControls.play()
+                Log.i(TAG, "Melon auto-play: ${melon.packageName} transportControls.play() (시도 $attempt)")
+            } catch (t: Throwable) {
+                Log.i(TAG, "Melon auto-play: transportControls.play 실패 ${t.javaClass.simpleName}")
+            }
+        }
+        dispatchMediaPlay()
+        lastMediaPacket = ""
+        lastLyricKey = null
+        if (attempt == 1) {
+            Log.i(TAG, "Melon auto-play: 1차 전송 완료 → ${AUTO_PLAY_RETRY_DELAY_MS}ms 뒤 재시도")
+            main.postDelayed({ autoPlayStep(token, attempt = 2) }, AUTO_PLAY_RETRY_DELAY_MS)
+        } else {
+            Log.i(TAG, "Melon auto-play: 2차 전송 완료 (마지막)")
+        }
+    }
+
+    private fun dispatchMediaPlay() {
+        val app = appContext ?: return
+        try {
+            val am = app.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            val now = SystemClock.uptimeMillis()
+            am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY))
+            am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY))
+            Log.i(TAG, "Melon auto-play: KEYCODE_MEDIA_PLAY dispatch")
+        } catch (t: Throwable) {
+            Log.i(TAG, "Melon auto-play: dispatchMediaKeyEvent 실패 ${t.javaClass.simpleName}")
+        }
+    }
 
     private fun sendKey(keyCode: Int) {
-        main.post {
-            if (controller == null) refreshSessions()
-            val c = controller ?: return@post
-            try {
-                when (keyCode) {
-                    KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
-                        if (c.playbackState?.state == PlaybackState.STATE_PLAYING) {
-                            c.transportControls.pause()
-                        } else {
-                            c.transportControls.play()
-                        }
+        if (controller == null) refreshSessions()
+        val c = controller ?: return
+        try {
+            when (keyCode) {
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                    if (c.playbackState?.state == PlaybackState.STATE_PLAYING) {
+                        c.transportControls.pause()
+                    } else {
+                        c.transportControls.play()
                     }
-                    KeyEvent.KEYCODE_MEDIA_NEXT -> c.transportControls.skipToNext()
-                    else -> c.transportControls.skipToPrevious()
                 }
-            } catch (_: Throwable) {
+                KeyEvent.KEYCODE_MEDIA_NEXT -> c.transportControls.skipToNext()
+                else -> c.transportControls.skipToPrevious()
             }
-            lastMediaPacket = ""
-            lastLyricKey = null
+        } catch (_: Throwable) {
         }
+        lastMediaPacket = ""
+        lastLyricKey = null
     }
 }

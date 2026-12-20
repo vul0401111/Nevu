@@ -33,9 +33,9 @@ class NaviAccessibilityService : AccessibilityService() {
         private const val SCAN_MIN_INTERVAL_MS = 50L
     }
 
-    fun launchPackage(pkg: String): Boolean {
+    fun launchPackage(pkg: String, extraFlags: Int = 0): Boolean {
         val intent = packageManager.getLaunchIntentForPackage(pkg) ?: return false
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED or extraFlags)
         startActivity(intent)
         return true
     }
