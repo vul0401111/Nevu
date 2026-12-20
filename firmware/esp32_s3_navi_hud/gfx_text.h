@@ -25,6 +25,24 @@ const KrGlyph* findKrGlyph(uint16_t cp) {
   return nullptr;
 }
 
+// japanese_font.h(IPAGothic 26px 히라가나·가타카나·문장부호·상용 한자)에서 글리프를 찾는다.
+const KrGlyph* findJpGlyph(uint16_t cp) {
+  int lo = 0;
+  int hi = (int)JP_GLYPH_COUNT - 1;
+  while (lo <= hi) {
+    int mid = (lo + hi) >> 1;
+    uint16_t mcp = pgm_read_word(&JP_GLYPHS[mid].cp);
+    if (mcp == cp) return &JP_GLYPHS[mid];
+    if (mcp < cp) lo = mid + 1;
+    else hi = mid - 1;
+  }
+  return nullptr;
+}
+
+// 아래에서 정의(한글·ASCII → 일본어 → 라틴 확장 대체 문자 순 조회)
+uint16_t fallbackKrCodepoint(uint16_t cp);
+const KrGlyph* findAnyGlyph(uint16_t cp, const uint8_t **outBitmaps);
+
 uint16_t blend565(uint16_t fg, uint16_t bg, uint8_t alpha15) {
   if (alpha15 >= 15) return fg;
   if (alpha15 == 0) return bg;
@@ -53,13 +71,14 @@ int nextUtf8Codepoint(const String &s, int &i, uint16_t &outCp) {
   return 1;
 }
 
-// 한글/숫자/기호가 섞인 문자열의 폭(px)
+// 한글/숫자/기호/일본어가 섞인 문자열의 폭(px)
 int krWidth(const String &txt) {
   int totalW = 0;
   int idx = 0;
   uint16_t cp = 0;
+  const uint8_t *bm = nullptr;
   while (nextUtf8Codepoint(txt, idx, cp)) {
-    const KrGlyph *g = findKrGlyph(cp);
+    const KrGlyph *g = findAnyGlyph(cp, &bm);
     totalW += g ? pgm_read_byte(&g->adv) : 14;
   }
   return totalW;
@@ -73,8 +92,9 @@ void drawKoreanCenteredAt(const String &txt, int cx, int y, int minX, int maxX, 
 
   int idx = 0;
   uint16_t cp = 0;
+  const uint8_t *bitmaps = nullptr;
   while (nextUtf8Codepoint(txt, idx, cp)) {
-    const KrGlyph *g = findKrGlyph(cp);
+    const KrGlyph *g = findAnyGlyph(cp, &bitmaps);
     int advVal = g ? pgm_read_byte(&g->adv) : 14;
     if (cursorX + advVal > maxX) break;
     if (!g) {
@@ -86,13 +106,17 @@ void drawKoreanCenteredAt(const String &txt, int cx, int y, int minX, int maxX, 
     uint8_t h = pgm_read_byte(&g->h);
     int8_t xOff = (int8_t)pgm_read_byte(&g->xOff);
     int8_t yOff = (int8_t)pgm_read_byte(&g->yOff);
+    if (w == 0 || h == 0) {   // 공백 등 빈 글리프: 비트맵 없음(그리지 않고 전진만)
+      cursorX += advVal;
+      continue;
+    }
 
     int gx = cursorX + xOff;
     int gy = y + yOff;
     for (int row = 0; row < h; row++) {
       for (int col = 0; col < w; col++) {
         uint32_t pIdx = (uint32_t)row * w + col;
-        uint8_t byteVal = pgm_read_byte(&KR_BITMAPS[offset + (pIdx >> 1)]);
+        uint8_t byteVal = pgm_read_byte(&bitmaps[offset + (pIdx >> 1)]);
         uint8_t a = (pIdx & 1) ? (byteVal & 0x0F) : (byteVal >> 4);
         if (a > 0) {
           canvas->drawPixel(gx + col, gy + row, blend565(color, bgCol, a));
@@ -107,8 +131,9 @@ void drawKoreanScaledCenteredAt(const String &txt, int cx, int y, int scale, uin
   int totalW = 0;
   int idx = 0;
   uint16_t cp = 0;
+  const uint8_t *bm = nullptr;
   while (nextUtf8Codepoint(txt, idx, cp)) {
-    const KrGlyph *g = findKrGlyph(cp);
+    const KrGlyph *g = findAnyGlyph(cp, &bm);
     totalW += (g ? pgm_read_byte(&g->adv) : 14) * scale;
   }
 
@@ -119,8 +144,9 @@ void drawKoreanScaledCenteredAt(const String &txt, int cx, int y, int scale, uin
   int ph = bold ? (scale + 1) : scale;
 
   idx = 0;
+  const uint8_t *bitmaps = nullptr;
   while (nextUtf8Codepoint(txt, idx, cp)) {
-    const KrGlyph *g = findKrGlyph(cp);
+    const KrGlyph *g = findAnyGlyph(cp, &bitmaps);
     int advVal = (g ? pgm_read_byte(&g->adv) : 14) * scale;
     if (cursorX + advVal > LCD_WIDTH - 20) break;
     if (!g) {
@@ -132,13 +158,17 @@ void drawKoreanScaledCenteredAt(const String &txt, int cx, int y, int scale, uin
     uint8_t h = pgm_read_byte(&g->h);
     int8_t xOff = (int8_t)pgm_read_byte(&g->xOff);
     int8_t yOff = (int8_t)pgm_read_byte(&g->yOff);
+    if (w == 0 || h == 0) {   // 공백 등 빈 글리프
+      cursorX += advVal;
+      continue;
+    }
 
     int gx = cursorX + xOff * scale;
     int gy = y + yOff * scale;
     for (int row = 0; row < h; row++) {
       for (int col = 0; col < w; col++) {
         uint32_t pIdx = (uint32_t)row * w + col;
-        uint8_t byteVal = pgm_read_byte(&KR_BITMAPS[offset + (pIdx >> 1)]);
+        uint8_t byteVal = pgm_read_byte(&bitmaps[offset + (pIdx >> 1)]);
         uint8_t a = (pIdx & 1) ? (byteVal & 0x0F) : (byteVal >> 4);
         if (a > 0) {
           uint16_t c = blend565(color, bgCol, a);
@@ -150,7 +180,8 @@ void drawKoreanScaledCenteredAt(const String &txt, int cx, int y, int scale, uin
   }
 }
 
-// korean_font.h에는 ASCII 0x20~0x7E 95자 전부, '·'(0xB7), 한글 2,350자가 들어 있다.
+// korean_font.h에는 ASCII 0x20~0x7E 95자 전부, '·'(0xB7), 한글 2,350자가,
+// japanese_font.h에는 히라가나·가타카나·일본 문장부호·상용 한자 1,550자가 들어 있다.
 // 빠진 글자는 라틴 확장 문자·인쇄용 문장부호를 ASCII 기본 글자로 바꿔 대신 그리고,
 // 그 밖의 라틴·기호는 '?'로 그린다. 한글 중 미등록 음절은 기존처럼 건너뛴다(0 반환).
 uint16_t fallbackKrCodepoint(uint16_t cp) {
@@ -190,12 +221,34 @@ uint16_t fallbackKrCodepoint(uint16_t cp) {
   return 0;
 }
 
-const KrGlyph* findKrGlyphAny(uint16_t cp) {
+// 한글·ASCII(korean_font.h) → 일본어 가나·한자(japanese_font.h) → 라틴 확장 대체 문자 순으로 글리프를 찾고,
+// 그 글리프의 비트맵 배열(KR_BITMAPS 또는 JP_BITMAPS)을 outBitmaps에 돌려준다.
+// 글리프 구조체(KrGlyph)는 두 폰트가 같으므로 추가 RAM 없이 그대로 그릴 수 있다.
+const KrGlyph* findAnyGlyph(uint16_t cp, const uint8_t **outBitmaps) {
   const KrGlyph *g = findKrGlyph(cp);
-  if (g) return g;
+  if (g) {
+    *outBitmaps = KR_BITMAPS;
+    return g;
+  }
+  g = findJpGlyph(cp);
+  if (g) {
+    *outBitmaps = JP_BITMAPS;
+    return g;
+  }
   uint16_t alt = fallbackKrCodepoint(cp);
-  if (alt != 0) return findKrGlyph(alt);
+  if (alt != 0) {
+    g = findKrGlyph(alt);
+    if (g) {
+      *outBitmaps = KR_BITMAPS;
+      return g;
+    }
+  }
   return nullptr;
+}
+
+const KrGlyph* findKrGlyphAny(uint16_t cp) {
+  const uint8_t *bm = nullptr;
+  return findAnyGlyph(cp, &bm);
 }
 
 // pct% 크기일 때의 문자열 폭(px)
@@ -203,8 +256,9 @@ int krWidthPct(const String &txt, int pct) {
   int totalW = 0;
   int idx = 0;
   uint16_t cp = 0;
+  const uint8_t *bm = nullptr;
   while (nextUtf8Codepoint(txt, idx, cp)) {
-    const KrGlyph *g = findKrGlyphAny(cp);
+    const KrGlyph *g = findAnyGlyph(cp, &bm);
     totalW += (g ? pgm_read_byte(&g->adv) : 14) * pct / 100;
   }
   return totalW;
@@ -218,8 +272,9 @@ String fitKrTextPct(const String &txt, int maxW, int pct) {
   uint16_t cp = 0;
   int w = 0;
   int dotW = krWidthPct(String(".."), pct);
+  const uint8_t *bm = nullptr;
   while (nextUtf8Codepoint(txt, idx, cp)) {
-    const KrGlyph *g = findKrGlyphAny(cp);
+    const KrGlyph *g = findAnyGlyph(cp, &bm);
     int advVal = (g ? pgm_read_byte(&g->adv) : 14) * pct / 100;
     if (w + advVal > maxW - dotW) break;
     if (cp < 0x80) {
@@ -239,8 +294,10 @@ String fitKrTextPct(const String &txt, int maxW, int pct) {
 }
 
 // 한글·영어·숫자·기호를 pct%(1~100) 크기로 중앙에 그린다.
-// korean_font.h의 26px 비트맵은 그대로 두고, 글리프 안 픽셀을
-// srcX = col * 100 / pct, srcY = row * 100 / pct 로 최근접 샘플링해 줄인다.
+// korean_font.h의 26px 비트맵은 그대로 두고, pct<100일 때는 목적 픽셀 하나가
+// 덮는 원본 영역 [fx0,fx1)×[fy0,fy1) (100분의 1픽셀 고정소수점)의 넓이 가중 평균
+// (box filter)으로 줄여서 가는 횡·종획(L 밑줄, e·g·s 곡선, i)이 끊기지 않고
+// 부드럽게 이어진다. pct==100이면 원본 픽셀을 1:1로 그대로 복사한다.
 // y는 글자 잉크의 윗선이다(기존 drawKoreanCenteredAt은 y가 기준선에서 18px 위).
 void drawKoreanCenteredAtPct(const String &txt, int cx, int y, int pct, uint16_t color, uint16_t bgCol) {
   if (pct < 1) pct = 1;
@@ -252,8 +309,9 @@ void drawKoreanCenteredAtPct(const String &txt, int cx, int y, int pct, uint16_t
 
   int idx = 0;
   uint16_t cp = 0;
+  const uint8_t *bitmaps = nullptr;
   while (nextUtf8Codepoint(txt, idx, cp)) {
-    const KrGlyph *g = findKrGlyphAny(cp);
+    const KrGlyph *g = findAnyGlyph(cp, &bitmaps);
     int advVal = (g ? pgm_read_byte(&g->adv) : 14) * pct / 100;
     if (g && cursorX + advVal > LCD_WIDTH - 20) break;
     if (!g) {
@@ -270,26 +328,75 @@ void drawKoreanCenteredAtPct(const String &txt, int cx, int y, int pct, uint16_t
     int8_t xOff = (int8_t)pgm_read_byte(&g->xOff);
     int8_t yOff = (int8_t)pgm_read_byte(&g->yOff);
 
-    int gw = (int)w * pct / 100;
-    int gh = (int)h * pct / 100;
-    if (gw < 1) gw = 1;
-    if (gh < 1) gh = 1;
     int gx = cursorX + xOff * pct / 100;
     int gy = y + (int)(yOff + 18) * pct / 100;   // +18: 글리프 윗선을 y에 맞춘다
 
+    if (pct == 100) {
+      // 100%: 원본 픽셀을 1:1로 그대로 복사 (변화 없음)
+      for (int row = 0; row < h; row++) {
+        for (int col = 0; col < w; col++) {
+          uint32_t pIdx = (uint32_t)row * w + col;
+          uint8_t byteVal = pgm_read_byte(&bitmaps[offset + (pIdx >> 1)]);
+          uint8_t a = (pIdx & 1) ? (byteVal & 0x0F) : (byteVal >> 4);
+          if (a > 0) {
+            canvas->drawPixel(gx + col, gy + row, blend565(color, bgCol, a));
+          }
+        }
+      }
+      cursorX += advVal;
+      continue;
+    }
+
+    // 축소: 원본 폭·높이를 모두 덮도록 올림 크기로 잡는다(오른쪽/아래 가장자리 획 보존)
+    int gw = ((int)w * pct + 99) / 100;
+    int gh = ((int)h * pct + 99) / 100;
+    if (gw < 1) gw = 1;
+    if (gh < 1) gh = 1;
+    int maxFx = (int)w * 100;   // 원본 폭·높이 (100분의 1픽셀 단위)
+    int maxFy = (int)h * 100;
     for (int row = 0; row < gh; row++) {
-      int srcY = row * 100 / pct;
-      if (srcY >= h) srcY = h - 1;
-      if (srcY < 0) srcY = 0;
+      int fy0 = row * 10000 / pct;          // 목적 픽셀 row가 덮는 원본 세로 구간
+      int fy1 = (row + 1) * 10000 / pct;
+      if (fy1 > maxFy) fy1 = maxFy;
+      if (fy0 >= fy1) continue;
+      int sy0 = fy0 / 100;
+      int sy1 = (fy1 - 1) / 100;
+      if (sy1 >= (int)h) sy1 = (int)h - 1;
       for (int col = 0; col < gw; col++) {
-        int srcX = col * 100 / pct;
-        if (srcX >= w) srcX = w - 1;
-        if (srcX < 0) srcX = 0;
-        uint32_t pIdx = (uint32_t)srcY * w + srcX;
-        uint8_t byteVal = pgm_read_byte(&KR_BITMAPS[offset + (pIdx >> 1)]);
-        uint8_t a = (pIdx & 1) ? (byteVal & 0x0F) : (byteVal >> 4);
-        if (a > 0) {
-          canvas->drawPixel(gx + col, gy + row, blend565(color, bgCol, a));
+        int fx0 = col * 10000 / pct;          // 목적 픽셀 col이 덮는 원본 가로 구간
+        int fx1 = (col + 1) * 10000 / pct;
+        if (fx1 > maxFx) fx1 = maxFx;
+        if (fx0 >= fx1) continue;
+        int sx0 = fx0 / 100;
+        int sx1 = (fx1 - 1) / 100;
+        if (sx1 >= (int)w) sx1 = (int)w - 1;
+        uint32_t sumA = 0;
+        uint32_t sumW = 0;
+        for (int sy = sy0; sy <= sy1; sy++) {
+          int syTop = sy * 100;
+          int syBot = syTop + 100;
+          int wy = (fy1 < syBot ? fy1 : syBot) - (fy0 > syTop ? fy0 : syTop);
+          for (int sx = sx0; sx <= sx1; sx++) {
+            int sxLeft = sx * 100;
+            int sxRight = sxLeft + 100;
+            int wx = (fx1 < sxRight ? fx1 : sxRight) - (fx0 > sxLeft ? fx0 : sxLeft);
+            uint32_t pIdx = (uint32_t)sy * w + sx;
+            uint8_t byteVal = pgm_read_byte(&bitmaps[offset + (pIdx >> 1)]);
+            uint8_t a = (pIdx & 1) ? (byteVal & 0x0F) : (byteVal >> 4);
+            uint32_t wt = (uint32_t)wx * wy;
+            sumA += (uint32_t)a * wt;
+            sumW += wt;
+          }
+        }
+        if (sumW == 0) continue;
+        int aOut = (int)((sumA + sumW / 2) / sumW);   // 넓이 가중 평균 알파 (0~15)
+        if (aOut > 0) {
+          // 줄인 가는 획(어두운 회색 가사 줄의 L 밑줄, e·g·s 곡선)이 배경에 묻히지 않게
+          // 아주 약한 리프트(약 +15%, 최대 15 유지)
+          int lift = (aOut * 115 + 50) / 100;
+          if (lift > 15) lift = 15;
+          if (lift < 1) lift = 1;
+          canvas->drawPixel(gx + col, gy + row, blend565(color, bgCol, (uint8_t)lift));
         }
       }
     }

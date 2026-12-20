@@ -27,7 +27,7 @@
  *
  * Board -> phone commands (BLE TX notify):
  *  CMD|MEDIA_PREV / CMD|MEDIA_TOGGLE / CMD|MEDIA_NEXT   터치 버튼
- *  CMD|LAUNCH_MELON / CMD|LAUNCH_TMAP                   BOOT 버튼 화면 전환
+ *  CMD|LAUNCH_MELON / CMD|LAUNCH_TMAP   (미사용: BOOT 버튼은 보드 화면만 전환하고 폰 앱은 그대로 둔다)
  *  OK|WIFI_SAVED / OK|WIFI_CLEARED                       OTA Wi-Fi 설정 응답
  *
  * Phone -> board, 무선 업데이트 (ota_update.h):
@@ -51,6 +51,7 @@
 #include <BLEUtils.h>
 #include <BLE2902.h>
 #include "korean_font.h"
+#include "japanese_font.h"
 #include "delivery_img.h"
 
 // ---------------- Pinout: Waveshare ESP32-S3-Touch-AMOLED-1.75 ----------------
@@ -256,7 +257,6 @@ void loop() {
     portEXIT_CRITICAL(&naviMux);
   }
 
-  static uint8_t bootLaunchPending = 0;   // 0=없음, 1=MELON, 2=Tmap (화면을 다 그린 뒤 전송)
   bool naviReady = false;
   bool melonReady = false;
   NaviState snapshot;
@@ -292,19 +292,8 @@ void loop() {
     renderHud(snapshot);
   }
 
-  // ---- BOOT 버튼으로 바꾼 화면을 다 그린 뒤 폰에 앱 실행 명령을 보낸다 ----
-  if (bootLaunchPending != 0) {
-    uint8_t which = bootLaunchPending;
-    bootLaunchPending = 0;
-    delay(10);   // 화면 플러시가 끝난 뒤 BLE 알림을 보낸다
-    if (which == 1) {
-      sendBoardCmd("CMD|LAUNCH_MELON\n");
-    } else {
-      sendBoardCmd("CMD|LAUNCH_TMAP\n");
-    }
-  }
-
   // ---- BOOT 버튼(GPIO 0): 내비 ↔ 멜론 화면 전환 ----
+  // 보드 화면만 바꾸고 폰 앱(멜론/티맵)은 그대로 둔다: 예전 CMD|LAUNCH_MELON·CMD|LAUNCH_TMAP은 보내지 않는다.
   static bool lastBtnReading = HIGH;
   static bool btnState = HIGH;
   static unsigned long lastDebounceMs = 0;
@@ -321,11 +310,9 @@ void loop() {
         lastCmdSentMs = millis();
         if (screenMode == SCREEN_NAVI) {
           screenMode = SCREEN_MELON;
-          bootLaunchPending = 1;
           Serial.println("BOOT -> MELON");
         } else {
           screenMode = SCREEN_NAVI;
-          bootLaunchPending = 2;
           Serial.println("BOOT -> NAVI");
         }
         portENTER_CRITICAL(&naviMux);

@@ -56,8 +56,9 @@ String fitKrText(const String &txt, int maxW) {
   int idx = 0;
   uint16_t cp = 0;
   int w = 0;
+  const uint8_t *bm = nullptr;
   while (nextUtf8Codepoint(txt, idx, cp)) {
-    const KrGlyph *g = findKrGlyph(cp);
+    const KrGlyph *g = findAnyGlyph(cp, &bm);
     int advVal = g ? pgm_read_byte(&g->adv) : 14;
     if (w + advVal > maxW - 16) break;
     if (cp < 0x80) {
@@ -131,7 +132,7 @@ void renderMelon(const MelonState &m) {
   drawCenteredU8g2At("MELON", 194, 43, u8g2_font_fub14_tr, RGB565_BLACK);
   drawCenteredU8g2At(fmtSec(m.posSec), 300, 45, u8g2_font_fub20_tn, RGB565_WHITE);
 
-  // 곡 제목 · 아티스트 (한글·영어 구분 없이 korean_font.h의 한글·ASCII 글리프를 78% 크기로 그린다)
+  // 곡 제목 · 아티스트 (한글·영어·일본어 구분 없이 korean_font.h/japanese_font.h 글리프를 78% 크기로 그린다)
   String titleSrc = m.hasTrack ? m.title : String("재생 중인 곡 없음");
   String title = fitKrTextPct(titleSrc, 380, 78);
   drawKoreanCenteredAtPct(title, CX, 62, 78, RGB565_WHITE, COL_BG);
