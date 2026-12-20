@@ -34,7 +34,7 @@ object NowPlayingManager {
     private const val COVER_SIZE = 96
     private const val ART_WAIT_MS = 4000L
     private const val LYRIC_MAX_CHARS = 40
-    private const val LYRIC_LEAD_MS = 500L
+    private const val LYRIC_LEAD_MS = 0L
 
     private var appContext: Context? = null
     private var component: ComponentName? = null
