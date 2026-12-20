@@ -27,7 +27,7 @@
 #define OTA_HAS_SHA256 0
 #endif
 
-#define FW_VERSION "1.0.0"
+#define FW_VERSION "1.0.1"
 
 // GitHub Pages 직행 HTTPS 주소 (리다이렉트 없음). NVS의 "url" 키로 바꿀 수 있다.
 static const char *OTA_DEFAULT_VERSION_URL = "https://vul0401111.github.io/Nevu/fw/version.json";
@@ -118,13 +118,18 @@ void otaWifiOff() {
 }
 
 bool otaConnectWifi(uint32_t timeoutMs) {
+  Serial.println("OTA: connecting Wi-Fi...");
   WiFi.persistent(false);
   WiFi.setAutoReconnect(false);
   WiFi.mode(WIFI_STA);
+  // Waveshare 1.75 AMOLED 보드는 Wi-Fi 최대 출력에서 USB 전류가 튀어 브라운아웃/블랙스크린이 난다.
+  // 송신 출력을 11dBm으로 낮춰 OTA 중에도 화면과 BLE가 버티게 한다.
+  WiFi.setTxPower(WIFI_POWER_11dBm);
   WiFi.begin(otaSsid.c_str(), otaPass.c_str());
   unsigned long start = millis();
   while (WiFi.status() != WL_CONNECTED && (millis() - start) < timeoutMs) {
-    delay(50);
+    delay(100);
+    yield();
   }
   return WiFi.status() == WL_CONNECTED;
 }
@@ -342,13 +347,16 @@ bool otaDownloadAndFlash(const String &fwUrl, long expectedSize, const String &e
 // force = true: 버전이 같아도 다시 설치. false: 원격 버전이 더 새로울 때만 설치.
 void otaRunUpdate(bool force) {
   if (otaSsid.length() == 0) {
+    otaWifiOff();
     otaShowStatus("Wi-Fi 설정 없음", 1500);
     return;
   }
 
-  // 연결하는 동안 "확인 중" 화면을 띄워 둔다
+  // Wi-Fi를 켜기 전에 "확인 중" 화면을 먼저 실제로 띄워 둔다 (연결 실패해도 화면이 보이도록)
   otaDrawStatus("업데이트 확인 중...", "");
-  if (!otaConnectWifi(6000)) {
+  delay(120);
+  if (bleConnected) delay(50);   // BLE ACK/알림이 빠져나갈 틈을 준다 (BLE는 끄지 않는다)
+  if (!otaConnectWifi(8000)) {
     Serial.println("OTA: Wi-Fi connect timeout");
     otaWifiOff();
     otaShowStatus("Wi-Fi 연결 실패", 1200);
@@ -402,6 +410,8 @@ void otaRunUpdate(bool force) {
   delay(400);
   otaDrawStatus("업데이트 완료", "재시작합니다");
   delay(600);
+  otaWifiOff();
+  delay(200);
   ESP.restart();
   delay(200);
 }
@@ -440,12 +450,10 @@ bool otaHandleBleCommand(const String *parts, int count) {
 }
 
 // ---------------- setup()에서 1회 호출 ----------------
-// 저장된 Wi-Fi가 있을 때만 부팅 시 자동으로 새 펌웨어를 확인한다.
-// (최신이거나 실패하면 Wi-Fi를 끄고 바로 정상 HUD 동작으로 이어간다)
+// 부팅 시에는 저장된 Wi-Fi 설정만 읽고 Wi-Fi는 절대 켜지 않는다.
+// (부팅 중 Wi-Fi 연결/OTA 자동 실행이 Waveshare 보드의 블랙스크린·부팅루프 원인이었다.
+//  업데이트는 오직 폰에서 OTA|START 명령을 받았을 때만 실행한다.)
 void otaSetup() {
   otaLoadPrefs();
-  WiFi.mode(WIFI_OFF);           // 평상시 Wi-Fi는 끈 상태 유지
-  if (otaSsid.length() == 0) return;
-  otaRunUpdate(false);
-  otaWifiOff();
+  WiFi.mode(WIFI_OFF); // 평상시/부팅 시 Wi-Fi는 항상 끈 상태 유지 (부팅 블랙스크린 방지)
 }
