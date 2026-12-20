@@ -6,6 +6,7 @@ import android.content.Intent
 import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import kotlin.math.abs
@@ -13,6 +14,7 @@ import kotlin.math.abs
 class NaviAccessibilityService : AccessibilityService() {
 
     private var lastRunMs = 0L
+    private var scanScheduled = false
     private val pollHandler = Handler(Looper.getMainLooper())
     private var polling = false
     // 하단 바에서 남은 거리를 못 읽기 시작한 시각 (15초 넘으면 보드 값을 지운다)
@@ -24,6 +26,11 @@ class NaviAccessibilityService : AccessibilityService() {
         @Volatile
         var instance: NaviAccessibilityService? = null
             private set
+
+        // 같은 패키지의 접근성 이벤트를 묶어서 전달받는 최대 지연 (XML notificationTimeout과 같은 값, 이전 300ms)
+        private const val EVENT_TIMEOUT_MS = 60L
+        // 이벤트가 몰려도 노드 읽기를 이 간격보다 자주 돌리지 않는다
+        private const val SCAN_MIN_INTERVAL_MS = 50L
     }
 
     fun launchPackage(pkg: String): Boolean {
@@ -41,12 +48,13 @@ class NaviAccessibilityService : AccessibilityService() {
                 AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
                 AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS or
                 AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+            notificationTimeout = EVENT_TIMEOUT_MS
         }
         if (!polling) {
             polling = true
             pollHandler.post(object : Runnable {
                 override fun run() {
-                    scanNaviWindows()
+                    requestScan()
                     pollHandler.postDelayed(this, 250L)
                 }
             })
@@ -56,18 +64,61 @@ class NaviAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         if (instance === this) instance = null
         polling = false
+        scanScheduled = false
         pollHandler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event == null) return
+        val type = event.eventType
+        val pkg = event.packageName?.toString().orEmpty()
+        val fromNavi = pkg.contains("tmap") || pkg.contains("nmap")
+        if (fromNavi) {
+            // 1차 거리·화살표 글자가 바뀐 순간이므로 500ms 캡처 틱을 기다리지 않고 바로 캡처한다
+            if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
+                type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+                type == AccessibilityEvent.TYPE_WINDOWS_CHANGED
+            ) {
+                ScreenCaptureManager.requestImmediateCapture()
+            }
+            requestScan()
+        } else if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+            type == AccessibilityEvent.TYPE_WINDOWS_CHANGED
+        ) {
+            // 내비 밖으로 나간 순간(캡처 중지 판단)만 확인한다
+            requestScan()
+        }
+    }
+
+    private val scheduledScan = Runnable {
+        scanScheduled = false
         scanNaviWindows()
     }
 
+    /**
+     * 접근성 이벤트·250ms 폴링이 몰려도 노드 읽기가 SCAN_MIN_INTERVAL_MS보다 자주 돌지 않게 한다.
+     * 간격 안에 들어온 요청은 버리지 않고 남은 시간 뒤로 예약해서 반드시 한 번 읽는다
+     * (이전에는 60ms 안에 들어온 이벤트를 그냥 버려서 최대 250ms 폴링까지 늦어질 수 있었다).
+     */
+    private fun requestScan() {
+        val now = SystemClock.uptimeMillis()
+        val sinceLast = now - lastRunMs
+        if (sinceLast >= SCAN_MIN_INTERVAL_MS) {
+            if (scanScheduled) {
+                pollHandler.removeCallbacks(scheduledScan)
+                scanScheduled = false
+            }
+            scanNaviWindows()
+        } else if (!scanScheduled) {
+            scanScheduled = true
+            pollHandler.postDelayed(scheduledScan, SCAN_MIN_INTERVAL_MS - sinceLast)
+        }
+    }
+
     private fun scanNaviWindows() {
-        val now = System.currentTimeMillis()
-        // 거리·속도 변화가 바로 나가도록 디바운스를 100ms로 줄인다
-        if (now - lastRunMs < 60L) return
+        val now = SystemClock.uptimeMillis()
+        lastRunMs = now
 
         val rawNodes = mutableListOf<TextNode>()
         var foundPkg: String? = null
@@ -107,7 +158,6 @@ class NaviAccessibilityService : AccessibilityService() {
             return
         }
         if (rawNodes.isEmpty()) return
-        lastRunMs = now
 
         val appCode = if (pkg.contains("tmap")) "TMAP" else "NAVER"
         rawNodes.sortWith(compareBy<TextNode> { it.top }.thenBy { it.left })

@@ -12,6 +12,7 @@ import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.SystemClock
 import android.view.WindowManager
 import java.nio.ByteBuffer
 import kotlin.math.abs
@@ -70,6 +71,8 @@ object ScreenCaptureManager {
     private const val PIP_SIDE = 0.38f
 
     private const val SAMPLE_PERIOD_MS = 500L
+    // 접근성 이벤트로 바로 캡처할 때의 최소 간격. 이벤트가 몰려도 120ms에 한 번만 캡처한다
+    private const val IMMEDIATE_MIN_INTERVAL_MS = 120L
     private const val LAYOUT_FRESH_MS = 20000L
     // 미니맵 전송 간격 (0.25초 틱 기준 8틱 = 2.0초). BLE 대역폭을 글자에 양보한다
     private const val MINIMAP_EVERY_TICKS = 8
@@ -99,7 +102,11 @@ object ScreenCaptureManager {
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
     private var workerThread: HandlerThread? = null
+    @Volatile
     private var worker: Handler? = null
+    // 이벤트 즉시 캡처 디바운스(메인 스레드 요청 + 캡처 스레드 실행)
+    private val immediateLock = Any()
+    private val immediateThrottle = CaptureThrottle(IMMEDIATE_MIN_INTERVAL_MS)
 
     private var appCtx: Context? = null
     private var fullW = 0
@@ -220,6 +227,7 @@ object ScreenCaptureManager {
         hashC = -1
         hashM = -1
         minimapTick = 0
+        synchronized(immediateLock) { immediateThrottle.reset() }
         isRunning = true
         h.postDelayed(tick, 1200L)
         notifyState()
@@ -231,6 +239,7 @@ object ScreenCaptureManager {
         isRunning = false
         val h = worker
         h?.removeCallbacksAndMessages(null)
+        synchronized(immediateLock) { immediateThrottle.reset() }
         try {
             virtualDisplay?.release()
         } catch (t: Throwable) {
@@ -337,12 +346,51 @@ object ScreenCaptureManager {
     private val tick = object : Runnable {
         override fun run() {
             if (!isRunning) return
-            try {
-                captureOnce()
-            } catch (t: Throwable) {
-                BleNaviManager.updateDebugLog("캡처 오류: ${t.javaClass.simpleName}")
+            // 20초에 한 번은 같은 그림이라도 다시 보낸다 (블루투스에서 한 장 놓쳤을 때 복구용)
+            ticksSinceResend++
+            if (ticksSinceResend >= 80) {
+                ticksSinceResend = 0
+                hash1 = -1
+                hash2 = -1
+                hashC = -1
+                hashM = -1
             }
+            runCapture()
+            synchronized(immediateLock) { immediateThrottle.markRun(SystemClock.uptimeMillis()) }
             worker?.postDelayed(this, SAMPLE_PERIOD_MS)
+        }
+    }
+
+    /**
+     * 접근성 이벤트(티맵 창 내용 변경)가 오면 500ms tick을 기다리지 않고 바로 한 번 캡처한다.
+     * - 120ms 최소 간격, 이미 예약된 캡처가 있으면 새로 걸지 않는다(이벤트 폭주 방지)
+     * - 전송은 기존 captureOnce()의 해시 비교를 그대로 타므로 그림이 바뀔 때만 BLE로 나간다
+     */
+    fun requestImmediateCapture() {
+        if (!isRunning) return
+        val h = worker ?: return
+        val delay = synchronized(immediateLock) {
+            immediateThrottle.onRequest(SystemClock.uptimeMillis())
+        } ?: return
+        h.postDelayed(immediateCaptureRunnable, delay)
+    }
+
+    private val immediateCaptureRunnable = Runnable {
+        if (!isRunning) {
+            synchronized(immediateLock) { immediateThrottle.reset() }
+            return@Runnable
+        }
+        val run = synchronized(immediateLock) {
+            immediateThrottle.onRun(SystemClock.uptimeMillis())
+        }
+        if (run) runCapture()
+    }
+
+    private fun runCapture() {
+        try {
+            captureOnce()
+        } catch (t: Throwable) {
+            BleNaviManager.updateDebugLog("캡처 오류: ${t.javaClass.simpleName}")
         }
     }
 
@@ -353,16 +401,6 @@ object ScreenCaptureManager {
         if (!BleNaviManager.isEspConnected()) return
         if (BleNaviManager.txBacklog() > 15) return
         val reader = imageReader ?: return
-
-        // 20초에 한 번은 같은 그림이라도 다시 보낸다 (블루투스에서 한 장 놓쳤을 때 복구용)
-        ticksSinceResend++
-        if (ticksSinceResend >= 80) {
-            ticksSinceResend = 0
-            hash1 = -1
-            hash2 = -1
-            hashC = -1
-            hashM = -1
-        }
 
         val image = try {
             reader.acquireLatestImage()

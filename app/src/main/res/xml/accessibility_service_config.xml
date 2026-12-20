@@ -5,4 +5,4 @@
     android:accessibilityFlags="flagIncludeNotImportantViews|flagReportViewIds|flagRetrieveInteractiveWindows"
     android:canRetrieveWindowContent="true"
     android:description="@string/acc_service_desc"
-    android:notificationTimeout="300" />
+    android:notificationTimeout="60" />
