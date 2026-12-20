@@ -726,6 +726,16 @@ header {
   line-height: 1.45;
 }
 .pick-summary.empty-pick { color: var(--quiet); font-weight: 600; }
+.form-msg {
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.45;
+  color: var(--red);
+  background: var(--red-bg);
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+.form-msg.ok { color: var(--green); background: var(--green-bg); }
 .pick-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .pick-actions button {
   appearance: none;
@@ -1158,6 +1168,10 @@ body.cal-only .wrap { padding-top: 12px; }
   let pickStartH = 9;
   let pickEndH = 18;
   let pickEndOpen = false;
+  let addFormMsg = '';
+  let addFormMsgOk = false;
+  let editFormMsg = '';
+  let editFormMsgShiftId = null;
 
   /* ===== 실시간 공유(클라우드) 상태 ===== */
   const SYNC_CFG_KEY = 'alba_sync_cfg_v1';
@@ -1794,6 +1808,8 @@ body.cal-only .wrap { padding-top: 12px; }
   }
 
   function openAddForm() {
+    addFormMsg = '';
+    addFormMsgOk = false;
     pickYear = viewYear;
     pickMonth = viewMonth;
     pickDates = new Set([dateKeyOf(viewYear, viewMonth, selectedDay)]);
@@ -1855,6 +1871,7 @@ body.cal-only .wrap { padding-top: 12px; }
     shifts = shifts.filter(s => s.id !== id);
     confirmDeleteShiftId = null;
     if (editingShiftId === id) editingShiftId = null;
+    if (editFormMsgShiftId === id) { editFormMsg = ''; editFormMsgShiftId = null; }
     scheduleUpload();
   }
 
@@ -1887,6 +1904,24 @@ body.cal-only .wrap { padding-top: 12px; }
   function getOpenShift(workerId) {
     return shifts.find(s => s.workerId === workerId && !s.end);
   }
+  /* 시간 겹침 판정: 같은 알바생끼리만, 연속(09~13 + 13~17)은 허용, end null(근무중)은 Infinity */
+  function shiftEndVal(s) {
+    return (s.end === null || s.end === undefined) ? Infinity : s.end;
+  }
+  function findOverlapShift(workerId, start, end, excludeId) {
+    const e = (end === null || end === undefined) ? Infinity : end;
+    for (let i = 0; i < shifts.length; i++) {
+      const s = shifts[i];
+      if (s.workerId !== workerId) continue;
+      if (excludeId && s.id === excludeId) continue;
+      if (start < shiftEndVal(s) && s.start < e) return s;
+    }
+    return null;
+  }
+  function overlapRangeText(s) {
+    const d = new Date(s.start);
+    return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + formatHM(s.start) + '~' + (s.end ? formatHM(s.end) : '근무중');
+  }
   function punch(workerId) {
     const open = getOpenShift(workerId);
     const now = Date.now();
@@ -1894,6 +1929,8 @@ body.cal-only .wrap { padding-top: 12px; }
       open.end = now;
       saveShift(open);
     } else {
+      // 이미 근무 중인 기록이 있으면 중복 출근하지 않는다
+      if (shifts.some(s => s.workerId === workerId && !s.end)) { render(); return; }
       const s = { id: uid(), workerId, start: now, end: null };
       shifts.unshift(s);
       saveShift(s);
@@ -2153,7 +2190,7 @@ body.cal-only .wrap { padding-top: 12px; }
         wSel.appendChild(opt);
       });
       wSel.value = pickWorkerId;
-      wSel.onchange = () => { pickWorkerId = wSel.value; render(); };
+      wSel.onchange = () => { pickWorkerId = wSel.value; addFormMsg = ''; render(); };
 
       // 날짜 여러 개 선택하는 미니 달력
       const miniCal = document.createElement('div');
@@ -2168,6 +2205,7 @@ body.cal-only .wrap { padding-top: 12px; }
       mPrev.onclick = () => {
         pickMonth--;
         if (pickMonth < 0) { pickMonth = 11; pickYear--; }
+        addFormMsg = '';
         render();
       };
       const mLabel = document.createElement('div');
@@ -2180,6 +2218,7 @@ body.cal-only .wrap { padding-top: 12px; }
       mNext.onclick = () => {
         pickMonth++;
         if (pickMonth > 11) { pickMonth = 0; pickYear++; }
+        addFormMsg = '';
         render();
       };
       miniNav.append(mPrev, mLabel, mNext);
@@ -2222,6 +2261,7 @@ body.cal-only .wrap { padding-top: 12px; }
         cell.onclick = () => {
           if (pickDates.has(key)) pickDates.delete(key);
           else pickDates.add(key);
+          addFormMsg = '';
           render();
         };
         mGrid.appendChild(cell);
@@ -2251,7 +2291,7 @@ body.cal-only .wrap { padding-top: 12px; }
       clearDatesB.type = 'button';
       clearDatesB.textContent = '선택 해제';
       clearDatesB.disabled = pickCount === 0;
-      clearDatesB.onclick = () => { pickDates.clear(); render(); };
+      clearDatesB.onclick = () => { pickDates.clear(); addFormMsg = ''; render(); };
 
       const monthWeekKeys = [];
       for (let d = 1; d <= mDays; d++) {
@@ -2265,6 +2305,7 @@ body.cal-only .wrap { padding-top: 12px; }
       weekdayB.onclick = () => {
         if (allWeekdaysOn) monthWeekKeys.forEach(k => pickDates.delete(k));
         else monthWeekKeys.forEach(k => pickDates.add(k));
+        addFormMsg = '';
         render();
       };
       pickActions.append(clearDatesB, weekdayB);
@@ -2291,13 +2332,20 @@ body.cal-only .wrap { padding-top: 12px; }
       const inSel = makeAddHour(pickStartH, false);
       inSel.setAttribute('aria-label', '출근 시간');
       inSel.value = String(pickStartH);
-      inSel.onchange = () => { pickStartH = Number(inSel.value) || 0; };
+      const clearAddMsgLive = () => {
+        if (!addFormMsg) return;
+        addFormMsg = '';
+        const m = manualBox.querySelector('.form-msg');
+        if (m) m.remove();
+      };
+      inSel.onchange = () => { pickStartH = Number(inSel.value) || 0; clearAddMsgLive(); };
       const outSel = makeAddHour(pickEndOpen ? null : pickEndH, true);
       outSel.setAttribute('aria-label', '퇴근 시간');
       outSel.value = pickEndOpen ? '' : String(pickEndH);
       outSel.onchange = () => {
         pickEndOpen = outSel.value === '';
         if (!pickEndOpen) pickEndH = Number(outSel.value) || 0;
+        clearAddMsgLive();
       };
 
       const timeRow = document.createElement('div');
@@ -2315,7 +2363,8 @@ body.cal-only .wrap { padding-top: 12px; }
         const keys = Array.from(pickDates).sort();
         if (keys.length === 0) return;
         const workerId = wSel.value;
-        let firstInView = null;
+        const savedKeys = [];
+        const skipped = [];
         keys.forEach(k => {
           const p = k.split('-').map(Number);
           const dStart = new Date(p[0], p[1] - 1, p[2], sh, 0, 0, 0);
@@ -2325,25 +2374,59 @@ body.cal-only .wrap { padding-top: 12px; }
             if (dEnd.getTime() < dStart.getTime()) dEnd.setDate(dEnd.getDate() + 1);
             end = dEnd.getTime();
           }
+          // 같은 알바생의 기존 기록과 겹치면 저장하지 않고 건너뛴다 (연속 근무는 겹침 아님)
+          const conflict = findOverlapShift(workerId, dStart.getTime(), end, null);
+          if (conflict) {
+            skipped.push({ key: k, conflict });
+            return;
+          }
           let sid = uid();
           while (shifts.some(x => x.id === sid)) sid = uid();
           const s = { id: sid, workerId, start: dStart.getTime(), end };
           shifts.push(s);
           saveShift(s);
-          if (dStart.getFullYear() === viewYear && dStart.getMonth() === viewMonth) {
-            if (firstInView === null) firstInView = dStart.getDate();
-          }
+          savedKeys.push(k);
         });
         shifts.sort((a, b) => b.start - a.start);
-        addingDayRecord = false;
-        pickDates = new Set();
+
+        if (savedKeys.length === 0) {
+          // 모두 겹침 — 하나도 저장하지 않고 안내만 표시 (폼은 열어 둔다)
+          if (keys.length === 1 && skipped.length === 1) {
+            addFormMsg = '이미 겹치는 기록이 있어요 (' + overlapRangeText(skipped[0].conflict) + ')';
+          } else {
+            addFormMsg = '모두 기존 기록과 겹쳐서 저장하지 않았어요';
+          }
+          addFormMsgOk = false;
+          render();
+          return;
+        }
+
+        let firstInView = null;
+        savedKeys.forEach(k => {
+          const p = k.split('-').map(Number);
+          if (p[0] === viewYear && p[1] - 1 === viewMonth) {
+            if (firstInView === null || p[2] < firstInView) firstInView = p[2];
+          }
+        });
         if (firstInView !== null) {
           selectedDay = firstInView;
-        } else if (keys.length > 0) {
-          const p0 = keys[0].split('-').map(Number);
+        } else {
+          const p0 = savedKeys[0].split('-').map(Number);
           viewYear = p0[0];
           viewMonth = p0[1] - 1;
           selectedDay = p0[2];
+        }
+
+        if (skipped.length > 0) {
+          addFormMsg = savedKeys.length + '일 저장 · ' + skipped.length + '일은 겹쳐서 건너뛰었어요';
+          addFormMsgOk = false;
+          // 건너뛴 날짜만 선택된 채로 남겨 두어 시간을 바꿔 다시 저장할 수 있게 한다
+          pickDates = new Set(skipped.map(x => x.key));
+        } else {
+          addFormMsg = '';
+          addFormMsgOk = false;
+          addingDayRecord = false;
+          pickDates = new Set();
         }
         render();
       };
@@ -2379,7 +2462,16 @@ body.cal-only .wrap { padding-top: 12px; }
       saveManual.onclick = () => saveForDates(pickStartH, pickEndOpen ? null : pickEndH, pickEndOpen);
       manualRow.appendChild(saveManual);
 
-      manualBox.append(wSel, miniCal, summary, pickActions, timeRow, presetRow, manualRow);
+      const parts = [wSel, miniCal, summary];
+      if (addFormMsg) {
+        const msgEl = document.createElement('div');
+        msgEl.className = 'form-msg' + (addFormMsgOk ? ' ok' : '');
+        msgEl.setAttribute('role', 'status');
+        msgEl.textContent = addFormMsg;
+        parts.push(msgEl);
+      }
+      parts.push(pickActions, timeRow, presetRow, manualRow);
+      manualBox.append(...parts);
     } else {
       manualBox.style.display = 'none';
     }
@@ -2434,6 +2526,8 @@ body.cal-only .wrap { padding-top: 12px; }
       editBtn.onclick = () => {
         editingShiftId = editingShiftId === s.id ? null : s.id;
         confirmDeleteShiftId = null;
+        editFormMsg = '';
+        editFormMsgShiftId = null;
         render();
       };
 
@@ -2473,6 +2567,33 @@ body.cal-only .wrap { padding-top: 12px; }
         };
         const inTime = makeEditHour(new Date(s.start).getHours(), false);
         const outTime = makeEditHour(s.end ? new Date(s.end).getHours() : null, true);
+        const clearEditMsgLive = () => {
+          if (!editFormMsg) return;
+          editFormMsg = '';
+          editFormMsgShiftId = null;
+          const m = eb.querySelector('.form-msg');
+          if (m) m.remove();
+        };
+        inTime.onchange = clearEditMsgLive;
+        outTime.onchange = clearEditMsgLive;
+
+        // 수정 저장: 자기 자신(s.id)은 제외하고 같은 알바생의 다른 기록과 겹치면 저장 막기
+        const applyEdit = (newStart, newEnd) => {
+          const conflict = findOverlapShift(s.workerId, newStart, newEnd, s.id);
+          if (conflict) {
+            editFormMsg = '다른 기록과 시간이 겹쳐요 (' + formatHM(conflict.start) + '~' + (conflict.end ? formatHM(conflict.end) : '근무중') + ')';
+            editFormMsgShiftId = s.id;
+            render();
+            return;
+          }
+          s.start = newStart;
+          s.end = newEnd;
+          saveShift(s);
+          editingShiftId = null;
+          editFormMsg = '';
+          editFormMsgShiftId = null;
+          render();
+        };
 
         const editPresets = [
           [9, 13],
@@ -2493,11 +2614,7 @@ body.cal-only .wrap { padding-top: 12px; }
             dStart.setHours(sh, 0, 0, 0);
             const dEnd = new Date(s.start);
             dEnd.setHours(eh, 0, 0, 0);
-            s.start = dStart.getTime();
-            s.end = dEnd.getTime();
-            saveShift(s);
-            editingShiftId = null;
-            render();
+            applyEdit(dStart.getTime(), dEnd.getTime());
           };
           return b;
         });
@@ -2509,21 +2626,26 @@ body.cal-only .wrap { padding-top: 12px; }
           const sh = Number(inTime.value) || 0;
           const dStart = new Date(s.start);
           dStart.setHours(sh, 0, 0, 0);
-          s.start = dStart.getTime();
+          const newStart = dStart.getTime();
+          let newEnd = null;
           if (outTime.value !== '') {
             const eh = Number(outTime.value) || 0;
-            const dEnd = new Date(s.start);
+            const dEnd = new Date(newStart);
             dEnd.setHours(eh, 0, 0, 0);
-            if (dEnd.getTime() < s.start) dEnd.setDate(dEnd.getDate() + 1);
-            s.end = dEnd.getTime();
-          } else {
-            s.end = null;
+            if (dEnd.getTime() < newStart) dEnd.setDate(dEnd.getDate() + 1);
+            newEnd = dEnd.getTime();
           }
-          saveShift(s);
-          editingShiftId = null;
-          render();
+          applyEdit(newStart, newEnd);
         };
         eb.append(...editPresetBtns, '·', '출근', inTime, '퇴근', outTime, saveB);
+        if (editFormMsg && editFormMsgShiftId === s.id) {
+          const em = document.createElement('div');
+          em.className = 'form-msg';
+          em.setAttribute('role', 'status');
+          em.style.cssText = 'flex-basis:100%;';
+          em.textContent = editFormMsg;
+          eb.appendChild(em);
+        }
         card.appendChild(eb);
       }
 
