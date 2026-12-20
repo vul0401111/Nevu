@@ -10,8 +10,16 @@
 // BLE 명령 (폰 -> 보드):
 //   OTA|SETWIFI|ssid|pass   Wi-Fi를 NVS에 저장, TX로 OK|WIFI_SAVED 전송
 //   OTA|CLEARWIFI           저장된 Wi-Fi 삭제, TX로 OK|WIFI_CLEARED 전송
-//   OTA|START               즉시 업데이트 확인(버전이 같아도 강제로 다시 설치)
-//   OTA|START|ssid|pass     Wi-Fi 저장 후 즉시 업데이트 확인
+//   OTA|START               NVS에 run_ota=true 저장, TX로 OK|OTA_REBOOT 전송 후 재부팅
+//   OTA|START|ssid|pass     Wi-Fi 저장 후 위와 동일
+//
+// 2단계 안전 재부팅 방식 (FW 1.0.2):
+//   1단계: BLE로 OTA|START를 받으면 Wi-Fi/TLS를 절대 건드리지 않는다 (BLE 활성 중 Wi-Fi 실행이 보드 리셋 원인).
+//          NVS에 run_ota=true만 남기고 재부팅한다.
+//   2단계: 다음 부팅 때 setup()이 BLEDevice::init() 전에 otaSetup()을 부른다.
+//          run_ota를 읽는 즉시 false로 지워(크래시·정전이 나도 다음 부팅은 항상 정상 HUD)
+//          BLE가 없는 상태에서 20KB 스택 전용 태스크로 업데이트를 실행한다.
+//          실패하면 화면에 이유를 보여주고 정상 HUD 부팅으로 이어간다.
 
 #pragma once
 
@@ -20,6 +28,8 @@
 #include <HTTPClient.h>
 #include <Update.h>
 #include <Preferences.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 #if __has_include(<mbedtls/sha256.h>)
 #include <mbedtls/sha256.h>
 #define OTA_HAS_SHA256 1
@@ -27,7 +37,7 @@
 #define OTA_HAS_SHA256 0
 #endif
 
-#define FW_VERSION "1.0.1"
+#define FW_VERSION "1.0.2"
 
 // GitHub Pages 직행 HTTPS 주소 (리다이렉트 없음). NVS의 "url" 키로 바꿀 수 있다.
 static const char *OTA_DEFAULT_VERSION_URL = "https://vul0401111.github.io/Nevu/fw/version.json";
@@ -73,6 +83,28 @@ void otaClearWifi() {
   }
   otaSsid = "";
   otaPass = "";
+}
+
+// ---------------- NVS (OTA 실행 플래그) ----------------
+// 1단계(BLE 명령)에서 run_ota=true를 남기고 재부팅하면, 2단계(다음 부팅 otaSetup)가
+// 이 값을 읽는 즉시 false로 지운다. OTA 도중 크래시/정전이 나도 다음 부팅은 항상 정상 HUD로 뜬다.
+bool otaWriteRunFlag(bool run) {
+  Preferences prefs;
+  if (!prefs.begin("ota", false)) return false;
+  prefs.putBool("run_ota", run);
+  prefs.end();
+  return true;
+}
+
+bool otaFlagReadAndClear() {
+  Preferences prefs;
+  if (!prefs.begin("ota", false)) return false;
+  bool run = prefs.getBool("run_ota", false);
+  if (run) {
+    prefs.putBool("run_ota", false);
+  }
+  prefs.end();
+  return run;
 }
 
 // ---------------- 화면 표시 (AMOLED 캔버스) ----------------
@@ -122,9 +154,9 @@ bool otaConnectWifi(uint32_t timeoutMs) {
   WiFi.persistent(false);
   WiFi.setAutoReconnect(false);
   WiFi.mode(WIFI_STA);
-  // Waveshare 1.75 AMOLED 보드는 Wi-Fi 최대 출력에서 USB 전류가 튀어 브라운아웃/블랙스크린이 난다.
-  // 송신 출력을 11dBm으로 낮춰 OTA 중에도 화면과 BLE가 버티게 한다.
-  WiFi.setTxPower(WIFI_POWER_11dBm);
+  // Waveshare 1.75 AMOLED 보드는 Wi-Fi 출력이 높으면 USB 전류가 튀어 브라운아웃/블랙스크린이 난다.
+  // OTA 중에는 8.5dBm까지 낮춰 화면과 보드가 버티게 한다 (이 시점에 BLE는 꺼져 있다).
+  WiFi.setTxPower(WIFI_POWER_8_5dBm);
   WiFi.begin(otaSsid.c_str(), otaPass.c_str());
   unsigned long start = millis();
   while (WiFi.status() != WL_CONNECTED && (millis() - start) < timeoutMs) {
@@ -344,8 +376,12 @@ bool otaDownloadAndFlash(const String &fwUrl, long expectedSize, const String &e
 }
 
 // ---------------- 업데이트 실행 ----------------
+static bool otaInSetup = false;
+static volatile bool otaTaskDone = false;
+
+// 실제 업데이트 작업. setup()에서 20KB 스택 전용 태스크로 실행된다 (BLE는 아직 시작 전).
 // force = true: 버전이 같아도 다시 설치. false: 원격 버전이 더 새로울 때만 설치.
-void otaRunUpdate(bool force) {
+void otaRunUpdateWorker(bool force) {
   if (otaSsid.length() == 0) {
     otaWifiOff();
     otaShowStatus("Wi-Fi 설정 없음", 1500);
@@ -356,6 +392,7 @@ void otaRunUpdate(bool force) {
   otaDrawStatus("업데이트 확인 중...", "");
   delay(120);
   if (bleConnected) delay(50);   // BLE ACK/알림이 빠져나갈 틈을 준다 (BLE는 끄지 않는다)
+  Serial.println("[OTA] wifi");
   if (!otaConnectWifi(8000)) {
     Serial.println("OTA: Wi-Fi connect timeout");
     otaWifiOff();
@@ -365,6 +402,7 @@ void otaRunUpdate(bool force) {
   Serial.println("OTA: Wi-Fi connected");
 
   String json;
+  Serial.println("[OTA] http");
   if (!otaFetchText(otaVersionUrl, json)) {
     otaWifiOff();
     otaShowStatus("업데이트 확인 실패", 1500);
@@ -396,6 +434,7 @@ void otaRunUpdate(bool force) {
   }
 
   otaDrawProgress(0, "펌웨어 업데이트");
+  Serial.println("[OTA] flash");
   bool ok = otaDownloadAndFlash(fwUrl, size, sha);
   otaWifiOff();
 
@@ -412,8 +451,32 @@ void otaRunUpdate(bool force) {
   delay(600);
   otaWifiOff();
   delay(200);
+  otaTaskDone = true;
   ESP.restart();
   delay(200);
+}
+
+// loop()에서 호출되는 진입점 (esp32_s3_navi_hud.ino의 otaRunUpdate(force) 호출 그대로 동작).
+// loop()는 BLE가 살아 있는 상태이므로 여기서는 Wi-Fi/TLS를 절대 시작하지 않는다.
+// NVS에 run_ota=true만 남기고 재부팅하면, 다음 부팅의 otaSetup()이 BLE 시작 전에 실행한다.
+void otaRunUpdate(bool force) {
+  if (!otaInSetup) {
+    Serial.println("[OTA] reboot requested from loop()");
+    otaWriteRunFlag(true);
+    otaDrawStatus("업데이트 재시작...", "");
+    delay(200);
+    otaWifiOff();
+    ESP.restart();
+    delay(200);
+    return;
+  }
+  otaRunUpdateWorker(force);
+}
+
+void otaTaskEntry(void *param) {
+  otaRunUpdateWorker(true);
+  otaTaskDone = true;
+  vTaskDelete(NULL);
 }
 
 // ---------------- BLE 명령 처리 ----------------
@@ -442,6 +505,11 @@ bool otaHandleBleCommand(const String *parts, int count) {
       otaSaveWifi(parts[2], parts[3]);
       Serial.println("OTA: Wi-Fi saved to NVS");
     }
+    // 1단계: BLE가 살아 있는 동안에는 Wi-Fi/TLS를 절대 시작하지 않는다.
+    // NVS에 run_ota=true만 남기고 재부팅하면 setup()의 otaSetup()이 이어받는다.
+    otaWriteRunFlag(true);
+    sendBoardCmd("OK|OTA_REBOOT\n");
+    Serial.println("OTA: START received - run_ota flag set, rebooting");
     otaPendingForce = true;
     otaPendingStart = true;
     return true;
@@ -450,10 +518,39 @@ bool otaHandleBleCommand(const String *parts, int count) {
 }
 
 // ---------------- setup()에서 1회 호출 ----------------
-// 부팅 시에는 저장된 Wi-Fi 설정만 읽고 Wi-Fi는 절대 켜지 않는다.
-// (부팅 중 Wi-Fi 연결/OTA 자동 실행이 Waveshare 보드의 블랙스크린·부팅루프 원인이었다.
-//  업데이트는 오직 폰에서 OTA|START 명령을 받았을 때만 실행한다.)
+// setup()의 맨 앞, BLEDevice::init() 보다 먼저 호출한다.
+//  * run_ota 플래그가 없으면 저장된 설정만 읽고 Wi-Fi를 켜지 않은 채 즉시 반환한다 (평상시 부팅).
+//  * 플래그가 있으면 읽자마자 지우고, BLE가 아직 없는 이 시점에만 20KB 스택 전용 태스크로
+//    업데이트를 실행한다. 실패하면 이유를 화면에 보여주고 setup()으로 돌아가 정상 HUD로 계속 부팅한다.
 void otaSetup() {
   otaLoadPrefs();
-  WiFi.mode(WIFI_OFF); // 평상시/부팅 시 Wi-Fi는 항상 끈 상태 유지 (부팅 블랙스크린 방지)
+  bool shouldRunOta = otaFlagReadAndClear();
+  if (!shouldRunOta) {
+    WiFi.mode(WIFI_OFF); // 평상시/부팅 시 Wi-Fi는 항상 끈 상태 유지 (부팅 블랙스크린 방지)
+    return;
+  }
+
+  Serial.printf("[OTA] flag=1 version=%s\n", FW_VERSION);
+  otaInSetup = true;
+  otaTaskDone = false;
+
+  otaDrawStatus("업데이트 준비 중...", "");
+  delay(200);
+
+  // WiFiClientSecure + HTTPClient + Update + mbedtls 스택을 기본 loopTask 스택에서 떼어낸다.
+  BaseType_t created = xTaskCreatePinnedToCore(otaTaskEntry, "ota_update", 20480, NULL, 1, NULL, 1);
+  if (created != pdPASS) {
+    Serial.println("[OTA] task create failed");
+    otaShowStatus("업데이트 실패", 1500);
+  } else {
+    while (!otaTaskDone) {
+      delay(50);
+      yield();
+    }
+  }
+
+  otaInSetup = false;
+  otaWifiOff();   // 어떤 경로로 끝나도 Wi-Fi는 항상 끈다
+  Serial.println("[OTA] finished - continuing normal boot");
+  delay(1200);    // 결과 화면("업데이트 실패", "Wi-Fi 연결 실패" 등)을 읽을 시간을 준다
 }
