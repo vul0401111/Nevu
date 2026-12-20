@@ -1,0 +1,72 @@
+name: Build ESP32 HUD Firmware (OTA)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'firmware/esp32_s3_navi_hud/**'
+      - '.github/workflows/build-esp32-fw.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-firmware:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup arduino-cli
+        uses: arduino/setup-arduino-cli@v2
+
+      - name: Install ESP32 core
+        run: |
+          arduino-cli core update-index --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core install esp32:esp32@3.3.13 --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+
+      - name: Install libraries
+        run: |
+          arduino-cli lib install "U8g2@2.36.19"
+          arduino-cli lib install "GFX Library for Arduino@1.7.0"
+
+      - name: Compile firmware (OTA dual-app partition)
+        run: |
+          arduino-cli compile \
+            --fqbn "esp32:esp32:esp32s3:USBMode=hwcdc,CDCOnBoot=cdc,FlashSize=16M,PartitionScheme=app3M_fat9M_16MB,PSRAM=opi" \
+            --build-path "$RUNNER_TEMP/esp32-build" \
+            --warnings none \
+            firmware/esp32_s3_navi_hud
+
+      - name: Prepare fw/ (firmware.bin + version.json)
+        id: prepare
+        run: |
+          set -euo pipefail
+          VERSION=$(grep -oP '#define\s+FW_VERSION\s+"\K[^"]+' firmware/esp32_s3_navi_hud/ota_update.h)
+          if [ -z "$VERSION" ]; then echo "FW_VERSION not found in ota_update.h"; exit 1; fi
+          BIN="$RUNNER_TEMP/esp32-build/esp32_s3_navi_hud.ino.bin"
+          if [ ! -f "$BIN" ]; then echo "firmware binary not found"; ls -la "$RUNNER_TEMP/esp32-build"; exit 1; fi
+          mkdir -p fw
+          cp "$BIN" fw/firmware.bin
+          SIZE=$(stat -c%s fw/firmware.bin)
+          SHA=$(sha256sum fw/firmware.bin | awk '{print $1}')
+          # app3M_fat9M_16MB 의 앱 파티션은 3MB(앱 2개 듀얼 OTA). 넘으면 OTA 불가이므로 실패시킨다.
+          if [ "$SIZE" -gt 3145728 ]; then echo "firmware too big for 3MB app partition: $SIZE"; exit 1; fi
+          printf '{"version":"%s","build":%s,"sha256":"%s","size":%s,"url":"https://vul0401111.github.io/Nevu/fw/firmware.bin"}\n' \
+            "$VERSION" "${{ github.run_number }}" "$SHA" "$SIZE" > fw/version.json
+          echo "--- fw/version.json ---"
+          cat fw/version.json
+          ls -la fw/
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Publish fw/ to gh-pages (alba-attendance files stay untouched)
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./fw
+          destination_dir: fw
+          keep_files: true
+          user_name: 'github-actions[bot]'
+          user_email: 'github-actions[bot]@users.noreply.github.com'
+          commit_message: 'Publish ESP32 firmware ${{ steps.prepare.outputs.version }} (build ${{ github.run_number }})'
