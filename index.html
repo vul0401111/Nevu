@@ -789,8 +789,10 @@ header {
 .sync-badge.live { color: var(--green); background: var(--green-bg); }
 .sync-badge.idle { color: #B45309; background: rgb(245 158 11 / .16); }
 .sync-badge.offline { color: var(--red); background: var(--red-bg); }
+.sync-badge.manual { color: #1D4ED8; background: rgb(59 130 246 / .14); }
 @media (prefers-color-scheme: dark) {
   .sync-badge.idle { color: #FBBF24; }
+  .sync-badge.manual { color: #93C5FD; }
 }
 .sync-sub {
   flex: 1;
@@ -936,8 +938,10 @@ header {
 .sync-pill.live { color: var(--green); background: var(--green-bg); }
 .sync-pill.idle { color: #B45309; background: rgb(245 158 11 / .16); }
 .sync-pill.offline { color: var(--red); background: var(--red-bg); }
+.sync-pill.manual { color: #1D4ED8; background: rgb(59 130 246 / .14); }
 @media (prefers-color-scheme: dark) {
   .sync-pill.idle { color: #FBBF24; }
+  .sync-pill.manual { color: #93C5FD; }
 }
 .sync-info {
   font-size: 12px;
@@ -1123,6 +1127,16 @@ body.cal-only .wrap { padding-top: 12px; }
       </div>
       <div class="switch-row">
         <div>
+          <div class="sw-label">자동 동기화 (4초마다 새 기록 확인)</div>
+          <div class="sw-desc">끄면 [지금 동기화]를 누를 때만 주고받아요</div>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="autoSyncToggle" aria-label="자동 동기화 (4초마다 새 기록 확인)">
+          <span class="slider"></span>
+        </label>
+      </div>
+      <div class="switch-row">
+        <div>
           <div class="sw-label">달력 전용 모드</div>
           <div class="sw-desc">사장님용 — 달력과 날짜별 정산만 보여요</div>
         </div>
@@ -1178,8 +1192,8 @@ body.cal-only .wrap { padding-top: 12px; }
   const SYNC_POLL_MS = 4000;
   const SYNC_DEBOUNCE_MS = 600;
   const DATA_PREFIXES = [WORKER_PREFIX, SHIFT_PREFIX, MEMO_PREFIX, DAILY_PREFIX];
-  const SYNC_LABELS = { off: '⚪ 미연결', idle: '🟡 대기', live: '🟢 실시간', offline: '🔴 오프라인' };
-  let syncCfg = { dbUrl: '', roomKey: '', viewMode: 'full', lastSyncedAt: 0, deviceId: '' };
+  const SYNC_LABELS = { off: '⚪ 미연결', idle: '🟡 대기', live: '🟢 실시간', offline: '🔴 오프라인', manual: '✋ 수동' };
+  let syncCfg = { dbUrl: '', roomKey: '', viewMode: 'full', lastSyncedAt: 0, deviceId: '', autoSync: true };
   let syncStatus = 'off';
   let uploading = false;
   let pollBusy = false;
@@ -1243,6 +1257,7 @@ body.cal-only .wrap { padding-top: 12px; }
           syncCfg.viewMode = o.viewMode === 'calendar' ? 'calendar' : 'full';
           syncCfg.lastSyncedAt = Number(o.lastSyncedAt) || 0;
           syncCfg.deviceId = typeof o.deviceId === 'string' ? o.deviceId : '';
+          syncCfg.autoSync = o.autoSync !== false;
         }
       }
     } catch (e) {}
@@ -1278,6 +1293,7 @@ body.cal-only .wrap { padding-top: 12px; }
       initialResolved = false;
     }
     if (obj.viewMode === 'calendar' || obj.viewMode === 'full') syncCfg.viewMode = obj.viewMode;
+    if (obj.autoSync === true || obj.autoSync === false) syncCfg.autoSync = obj.autoSync;
     persistSyncCfg();
     return true;
   }
@@ -1351,7 +1367,12 @@ body.cal-only .wrap { padding-top: 12px; }
   function syncInfoText() {
     if (!isSyncConfigured()) return '연결되지 않음 · DB 주소와 방 코드를 입력하고 [연결 저장]을 누르세요.';
     let s;
-    if (syncStatus === 'live') s = '연결됨 · 실시간 동기화 중';
+    if (!syncCfg.autoSync) {
+      if (conflictPending) s = '양쪽 기록이 달라요 · 위 배너에서 선택해 주세요.';
+      else if (syncStatus === 'offline') s = '수동 모드 · 오프라인 ([지금 동기화]로 다시 시도하세요)';
+      else s = '수동 모드 · [지금 동기화]를 누를 때만 받아옵니다.';
+    }
+    else if (syncStatus === 'live') s = '연결됨 · 실시간 동기화 중';
     else if (syncStatus === 'idle') s = conflictPending ? '양쪽 기록이 달라요 · 위 배너에서 선택해 주세요.' : '연결됨 · 동기화 대기 중';
     else if (syncStatus === 'offline') s = '연결됨 · 오프라인 (연결되면 자동으로 다시 맞춰요)';
     else s = '연결됨';
@@ -1380,6 +1401,8 @@ body.cal-only .wrap { padding-top: 12px; }
     if (toggleBtn) toggleBtn.style.display = isCalendarOnly() ? '' : 'none';
     const calToggle = document.getElementById('calendarModeToggle');
     if (calToggle) calToggle.checked = isCalendarOnly();
+    const autoToggle = document.getElementById('autoSyncToggle');
+    if (autoToggle) autoToggle.checked = syncCfg.autoSync !== false;
   }
   function fillSettingsInputs() {
     const dbInp = document.getElementById('cfgDbUrl');
@@ -1397,6 +1420,9 @@ body.cal-only .wrap { padding-top: 12px; }
     syncStatus = s;
     updateSyncUI();
   }
+  function setSyncStatusLive() {
+    setSyncStatus(syncCfg.autoSync ? 'live' : 'manual');
+  }
   function markSynced(ts) {
     syncCfg.lastSyncedAt = Number(ts) || 0;
     persistSyncCfg();
@@ -1407,6 +1433,7 @@ body.cal-only .wrap { padding-top: 12px; }
     if (!isSyncConfigured()) return;
     dirtyLocal = true;
     changeSeq++;
+    if (!syncCfg.autoSync) return; // 수동 모드: 자동 업로드 안 함 ([지금 동기화]·[내 폰 → 클라우드 올리기]에서만)
     if (!initialResolved) return;
     if (uploading) return;
     if (syncStatus !== 'idle') setSyncStatus('idle');
@@ -1451,9 +1478,9 @@ body.cal-only .wrap { padding-top: 12px; }
         dirtyLocal = false;
       } else {
         dirtyLocal = true;
-        uploadTimer = setTimeout(() => { uploadTimer = null; uploadLocalData(); }, SYNC_DEBOUNCE_MS);
+        if (syncCfg.autoSync) uploadTimer = setTimeout(() => { uploadTimer = null; uploadLocalData(); }, SYNC_DEBOUNCE_MS);
       }
-      setSyncStatus('live');
+      setSyncStatusLive();
       return true;
     } catch (e) {
       uploading = false;
@@ -1486,29 +1513,29 @@ body.cal-only .wrap { padding-top: 12px; }
         if (localHasRealData()) {
           const ok = await uploadLocalData();
           if (ok) initialResolved = true;
-        } else { markSynced(0); initialResolved = true; setSyncStatus('live'); }
+        } else { markSynced(0); initialResolved = true; setSyncStatusLive(); }
         return;
       }
-      if (meta.updatedAt === syncCfg.lastSyncedAt) { initialResolved = true; setSyncStatus('live'); return; }
+      if (meta.updatedAt === syncCfg.lastSyncedAt) { initialResolved = true; setSyncStatusLive(); return; }
       const data = await fetchData();
       if (!data || !stateHasRealData(data.state)) {
         if (localHasRealData()) {
           const ok = await uploadLocalData();
           if (ok) initialResolved = true;
-        } else { markSynced(meta.updatedAt); initialResolved = true; setSyncStatus('live'); }
+        } else { markSynced(meta.updatedAt); initialResolved = true; setSyncStatusLive(); }
         return;
       }
       if (!localHasRealData()) {
         applyRemoteState(data.state);
         markSynced(meta.updatedAt);
         initialResolved = true;
-        setSyncStatus('live');
+        setSyncStatusLive();
         return;
       }
       if (JSON.stringify(normalizeState(collectState())) === JSON.stringify(normalizeState(data.state))) {
         markSynced(meta.updatedAt);
         initialResolved = true;
-        setSyncStatus('live');
+        setSyncStatusLive();
         return;
       }
       if (meta.deviceId === syncCfg.deviceId) {
@@ -1543,7 +1570,7 @@ body.cal-only .wrap { padding-top: 12px; }
       if (!meta) {
         if (conflictPending) { conflictPending = null; updateSyncUI(); }
         if (localHasRealData()) await uploadLocalData();
-        else setSyncStatus('live');
+        else setSyncStatusLive();
         return;
       }
       if (conflictPending) {
@@ -1561,7 +1588,7 @@ body.cal-only .wrap { padding-top: 12px; }
           markSynced(data.updatedAt || meta.updatedAt);
         }
       }
-      setSyncStatus('live');
+      setSyncStatusLive();
     } catch (e) {
       setSyncStatus('offline');
     } finally {
@@ -1576,7 +1603,7 @@ body.cal-only .wrap { padding-top: 12px; }
       const data = await fetchData();
       if (!data) {
         setSyncNote('클라우드에 저장된 기록이 없어요.');
-        setSyncStatus('live');
+        setSyncStatusLive();
         return;
       }
       if (uploadTimer) { clearTimeout(uploadTimer); uploadTimer = null; }
@@ -1584,7 +1611,7 @@ body.cal-only .wrap { padding-top: 12px; }
       conflictPending = null;
       dirtyLocal = false;
       markSynced(data.updatedAt || Date.now());
-      setSyncStatus('live');
+      setSyncStatusLive();
       setSyncNote('클라우드 기록을 이 폰에 적용했어요.');
     } catch (e) {
       setSyncStatus('offline');
@@ -1675,11 +1702,11 @@ body.cal-only .wrap { padding-top: 12px; }
   }
   function initSyncEvents() {
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') pollRemote(true);
+      if (document.visibilityState === 'visible' && syncCfg.autoSync) pollRemote(true);
     });
-    window.addEventListener('focus', () => pollRemote(true));
-    window.addEventListener('online', () => pollRemote(true));
-    window.addEventListener('offline', () => { if (isSyncConfigured()) setSyncStatus('offline'); });
+    window.addEventListener('focus', () => { if (syncCfg.autoSync) pollRemote(true); });
+    window.addEventListener('online', () => { if (syncCfg.autoSync) pollRemote(true); });
+    window.addEventListener('offline', () => { if (isSyncConfigured() && syncCfg.autoSync) setSyncStatus('offline'); });
     document.addEventListener('focusout', () => {
       setTimeout(() => {
         if (!pendingSafeRender) return;
@@ -1694,7 +1721,7 @@ body.cal-only .wrap { padding-top: 12px; }
   function startSyncLoops() {
     if (pollTimer) clearInterval(pollTimer);
     pollTimer = setInterval(() => {
-      if (document.visibilityState === 'visible') pollRemote();
+      if (document.visibilityState === 'visible' && syncCfg.autoSync) pollRemote();
     }, SYNC_POLL_MS);
   }
   function initSyncControls() {
@@ -1719,6 +1746,7 @@ body.cal-only .wrap { padding-top: 12px; }
       await connectRemote();
       if (conflictPending) setSyncNote('양쪽에 기록이 있어요 · 위 배너에서 선택해 주세요.');
       else if (syncStatus === 'offline') setSyncNote('연결하지 못했어요 · 인터넷 연결을 확인해 주세요.');
+      else if (syncStatus === 'manual') setSyncNote('연결됨 · 수동 모드 · [지금 동기화]를 누를 때만 받아옵니다.');
       else if (syncStatus === 'live') setSyncNote('연결됨 · 실시간 동기화 중');
     };
     document.getElementById('disconnectBtn').onclick = () => {
@@ -1739,18 +1767,44 @@ body.cal-only .wrap { padding-top: 12px; }
     document.getElementById('syncNowBtn').onclick = async () => {
       if (!isSyncConfigured()) { setSyncNote('먼저 DB 주소와 방 코드를 연결해 주세요.'); return; }
       setSyncNote('동기화하는 중…');
-      if (!initialResolved) await connectRemote();
+      const didConnect = !initialResolved;
+      if (didConnect) await connectRemote();
       if (conflictPending) { setSyncNote('양쪽에 기록이 있어요 · 위 배너에서 선택해 주세요.'); return; }
       if (syncStatus === 'offline') { setSyncNote('동기화 실패 · 인터넷 연결을 확인해 주세요.'); return; }
+      if (didConnect && !syncCfg.autoSync) {
+        // 수동 모드: connectRemote가 클라우드 최신 상태를 이미 받아옴. 아직 안 올린 로컬 변경이 있으면 마저 올림
+        if (dirtyLocal) {
+          const ok = await uploadLocalData();
+          if (!ok) { setSyncNote('동기화 실패 · 인터넷 연결을 확인해 주세요.'); return; }
+        }
+        setSyncNote('동기화 완료 · ' + formatHM(Date.now()));
+        return;
+      }
       if (dirtyLocal) {
         const ok = await uploadLocalData();
-        setSyncNote(ok ? '내 폰 기록을 올렸어요.' : '동기화 실패 · 인터넷 연결을 확인해 주세요.');
+        if (!ok) { setSyncNote('동기화 실패 · 인터넷 연결을 확인해 주세요.'); return; }
+        setSyncNote(syncCfg.autoSync ? '내 폰 기록을 올렸어요.' : ('동기화 완료 · ' + formatHM(Date.now())));
         return;
       }
       await pollRemote(true);
       if (syncStatus === 'offline') setSyncNote('동기화 실패 · 인터넷 연결을 확인해 주세요.');
       else if (conflictPending) setSyncNote('양쪽에 기록이 있어요 · 위 배너에서 선택해 주세요.');
+      else if (!syncCfg.autoSync) setSyncNote('동기화 완료 · ' + formatHM(Date.now()));
       else setSyncNote('동기화 확인 완료');
+    };
+    document.getElementById('autoSyncToggle').onchange = (e) => {
+      syncCfg.autoSync = !!e.target.checked;
+      persistSyncCfg();
+      if (!syncCfg.autoSync) {
+        if (uploadTimer) { clearTimeout(uploadTimer); uploadTimer = null; }
+        if (isSyncConfigured()) setSyncStatus(conflictPending ? 'idle' : 'manual');
+        else setSyncStatus('off');
+        setSyncNote('수동 모드 · [지금 동기화]를 누를 때만 받아옵니다.');
+      } else {
+        updateSyncUI();
+        setSyncNote('자동 동기화 켜짐 · 4초마다 새 기록을 확인해요.');
+        if (isSyncConfigured()) connectRemote();
+      }
     };
     const uploadBtn = document.getElementById('uploadBtn');
     uploadBtn.onclick = () => {
@@ -1801,7 +1855,7 @@ body.cal-only .wrap { padding-top: 12px; }
         applyRemoteState(pend.data.state);
         dirtyLocal = false;
         markSynced(pend.data.updatedAt || pend.meta.updatedAt);
-        setSyncStatus('live');
+        setSyncStatusLive();
         setSyncNote('클라우드 기록으로 맞췄어요.');
       }
     };
@@ -1904,6 +1958,27 @@ body.cal-only .wrap { padding-top: 12px; }
   function getOpenShift(workerId) {
     return shifts.find(s => s.workerId === workerId && !s.end);
   }
+  /* 지금 근무 중인 기록: 열린 펀치(!s.end)가 있으면 그것, 없으면 오늘 예약 시간대(start <= now < end) 안이면 그 기록 */
+  function getActiveShift(workerId, now) {
+    const open = getOpenShift(workerId);
+    if (open) return open;
+    const t = (typeof now === 'number') ? now : Date.now();
+    for (let i = 0; i < shifts.length; i++) {
+      const s = shifts[i];
+      if (s.workerId !== workerId) continue;
+      if (s.end && s.start <= t && t < s.end) return s;
+    }
+    return null;
+  }
+  function closeShiftEarly(shiftId) {
+    const s = shifts.find(x => x.id === shiftId);
+    if (!s || !s.end) return false;
+    const t = Date.now();
+    if (t >= s.end) return false;
+    s.end = t;
+    saveShift(s);
+    return true;
+  }
   /* 시간 겹침 판정: 같은 알바생끼리만, 연속(09~13 + 13~17)은 허용, end null(근무중)은 Infinity */
   function shiftEndVal(s) {
     return (s.end === null || s.end === undefined) ? Infinity : s.end;
@@ -1974,6 +2049,7 @@ body.cal-only .wrap { padding-top: 12px; }
 
     workers.forEach(w => {
       const open = getOpenShift(w.id);
+      const active = getActiveShift(w.id, now);
       const monthShifts = shifts.filter(s => s.workerId === w.id && inViewMonth(s.start));
       let totalMs = 0;
       monthShifts.forEach(s => { totalMs += ((s.end || now) - s.start); });
@@ -1989,8 +2065,8 @@ body.cal-only .wrap { padding-top: 12px; }
 
       const info = document.createElement('div');
       info.className = 'worker-info';
-      const statusHtml = open
-        ? '<span class="status-tag on"><span class="dot"></span>근무 중 · ' + formatDuration(now - open.start) + '</span>'
+      const statusHtml = active
+        ? '<span class="status-tag on"><span class="dot"></span>근무 중 · ' + formatDuration(now - active.start) + '</span>'
         : '<span class="status-tag off"><span class="dot"></span>미출근</span>';
 
       info.innerHTML =
@@ -2000,9 +2076,19 @@ body.cal-only .wrap { padding-top: 12px; }
 
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'punch-btn ' + (open ? 'out' : 'in');
-      btn.textContent = open ? '퇴근' : '출근';
-      btn.onclick = () => punch(w.id);
+      btn.className = 'punch-btn ' + (active ? 'out' : 'in');
+      btn.textContent = active ? '퇴근' : '출근';
+      btn.onclick = () => {
+        // 열린 펀치가 없고 예약 시간대 안이라면: 그 예약 기록을 지금 시각으로 조퇴 처리
+        if (!open) {
+          const cur = getActiveShift(w.id, Date.now());
+          if (cur && cur.end) {
+            if (closeShiftEarly(cur.id)) render();
+            return;
+          }
+        }
+        punch(w.id);
+      };
 
       row.append(info, btn);
       workerList.appendChild(row);
@@ -2898,7 +2984,9 @@ body.cal-only .wrap { padding-top: 12px; }
   loadAll();
   render();
   fillSettingsInputs();
-  if (isSyncConfigured()) connectRemote(); else setSyncStatus('off');
+  if (isSyncConfigured()) {
+    if (syncCfg.autoSync) connectRemote(); else setSyncStatus('manual');
+  } else setSyncStatus('off');
   startSyncLoops();
   setInterval(render, 30000);
 })();
