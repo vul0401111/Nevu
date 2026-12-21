@@ -102,9 +102,8 @@ header {
 }
 
 .top-tabs {
-  display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
-  gap: 6px;
+  display: flex;
+  gap: 5px;
   background: var(--card);
   padding: 5px;
   border-radius: 16px;
@@ -114,16 +113,38 @@ header {
   border: none;
   background: transparent;
   color: var(--quiet);
+  flex: 1 1 0;
+  min-width: 0;
+  position: relative;
   height: 40px;
+  padding: 0 2px;
   border-radius: 12px;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 700;
   cursor: pointer;
   font-family: inherit;
+  white-space: nowrap;
 }
 .top-tab.active {
   background: var(--key);
   color: var(--on-key);
+}
+.tab-badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--red);
+  color: #FFFFFF;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 16px;
+  text-align: center;
+  letter-spacing: 0;
+  pointer-events: none;
 }
 .pay-summary {
   background: var(--fill);
@@ -984,15 +1005,214 @@ header {
 }
 .dp-total span:last-child { font-size: 17px; font-weight: 800; }
 
-/* 달력 전용 모드 */
-body.cal-only .top-tabs { display: none; }
+/* 달력 전용 모드: 사장님 폰에서도 채팅 탭은 보이게 둔다 */
+body.cal-only #tabPay,
+body.cal-only #tabSettings { display: none; }
 body.cal-only #punchCard,
 body.cal-only #dailyCard,
 body.cal-only #memoCard { display: none !important; }
 body.cal-only #payView,
 body.cal-only #settingsView { display: none !important; }
 body.cal-only .wrap { padding-top: 12px; }
-.top-tab { padding: 0 4px; font-size: 13px; white-space: nowrap; }
+.top-tab { padding: 0 2px; font-size: 12px; white-space: nowrap; letter-spacing: -0.03em; }
+@media (max-width: 350px) {
+  .top-tab { font-size: 11px; }
+}
+
+/* 채팅 탭 */
+#chatView { display: none; flex-direction: column; min-width: 0; }
+.chat-card {
+  background: var(--card);
+  border-radius: 20px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  height: calc(100vh - 208px);
+  height: calc(100dvh - 208px - env(safe-area-inset-bottom));
+  min-height: 360px;
+  max-height: 760px;
+}
+.chat-top {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 12px 10px;
+  border-bottom: 1px solid rgb(128 128 128 / .16);
+}
+.chat-sender-wrap { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.chat-sender-lbl { font-size: 11px; font-weight: 700; color: var(--quiet); white-space: nowrap; flex-shrink: 0; }
+.chat-senders {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  padding: 2px;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.chat-senders::-webkit-scrollbar { display: none; }
+.chat-sender-pill {
+  appearance: none;
+  border: none;
+  background: var(--fill);
+  color: var(--text);
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.chat-sender-pill.active { background: var(--key); color: var(--on-key); }
+.chat-sender-pill:active { transform: scale(.96); }
+.chat-sender-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); flex-shrink: 0; }
+.chat-sender-all {
+  appearance: none;
+  border: none;
+  background: var(--fill);
+  color: var(--text);
+  height: 32px;
+  max-width: 96px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  font-family: inherit;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+.chat-sync-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.chat-sync-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex-shrink: 0; }
+.chat-sync-dot.live { background: var(--green); }
+.chat-sync-dot.idle { background: #F59E0B; }
+.chat-sync-dot.manual { background: #3B82F6; }
+.chat-sync-dot.offline { background: var(--red); }
+.chat-sync-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--quiet);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chat-sync-text.ok { color: var(--green); font-weight: 600; }
+.chat-sync-text.err { color: var(--red); font-weight: 600; }
+.chat-refresh-btn { height: 32px; padding: 0 12px; font-size: 12px; flex-shrink: 0; font-family: inherit; }
+.chat-refresh-btn:disabled { opacity: .5; }
+.chat-msg-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  background: var(--fill);
+  padding: 12px 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overscroll-behavior: contain;
+}
+.chat-empty { margin: auto; text-align: center; color: var(--quiet); font-size: 14px; line-height: 1.5; padding: 20px 12px; }
+.chat-day {
+  align-self: center;
+  margin: 4px 0 2px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgb(128 128 128 / .16);
+  color: var(--quiet);
+  font-size: 11px;
+  font-weight: 700;
+}
+.chat-row { display: flex; width: 100%; }
+.chat-row.me { justify-content: flex-end; }
+.chat-row.other { justify-content: flex-start; }
+.chat-col { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; max-width: 84%; min-width: 0; }
+.chat-sender { font-size: 12px; font-weight: 600; color: var(--quiet); padding-left: 4px; }
+.chat-line { display: flex; align-items: flex-end; gap: 5px; min-width: 0; max-width: 100%; }
+.chat-row.me .chat-line { max-width: 86%; }
+.chat-row.other .chat-line { max-width: 100%; }
+.chat-bubble {
+  padding: 9px 12px;
+  border-radius: 16px;
+  font-size: 15px;
+  line-height: 1.42;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.chat-row.other .chat-bubble { background: var(--card); color: var(--text); border-top-left-radius: 4px; }
+.chat-row.me .chat-bubble { background: var(--key); color: var(--on-key); border-top-right-radius: 4px; }
+.chat-time { font-size: 10px; color: var(--faint); white-space: nowrap; flex-shrink: 0; padding-bottom: 2px; }
+.chat-del {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--faint);
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 999px;
+  font-size: 15px;
+  line-height: 26px;
+  text-align: center;
+  font-family: inherit;
+  cursor: pointer;
+  flex-shrink: 0;
+  position: relative;
+}
+.chat-del::after { content: ''; position: absolute; inset: -9px; }
+.chat-del.armed { width: auto; padding: 0 8px; border-radius: 8px; background: var(--red-bg); color: var(--red); font-size: 11px; font-weight: 700; }
+.chat-composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--card);
+  border-top: 1px solid rgb(128 128 128 / .16);
+}
+.chat-composer textarea {
+  appearance: none;
+  border: none;
+  outline: none;
+  flex: 1;
+  min-width: 0;
+  background: var(--fill);
+  color: var(--text);
+  border-radius: 20px;
+  padding: 10px 14px;
+  min-height: 40px;
+  max-height: 96px;
+  font-size: 15px;
+  line-height: 1.4;
+  font-family: inherit;
+  resize: none;
+}
+.chat-composer textarea:focus { box-shadow: 0 0 0 2px var(--key); }
+.chat-composer button {
+  appearance: none;
+  border: none;
+  background: var(--key);
+  color: var(--on-key);
+  height: 40px;
+  padding: 0 16px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.chat-composer button:active { transform: scale(.96); }
+.chat-composer button:disabled { opacity: .45; }
 </style>
 </head>
 <body>
@@ -1023,6 +1243,7 @@ body.cal-only .wrap { padding-top: 12px; }
 
   <div class="top-tabs">
     <button type="button" class="top-tab active" id="tabAttend">출퇴근 · 달력</button>
+    <button type="button" class="top-tab" id="tabChat">채팅<span class="tab-badge" id="chatTabBadge" style="display:none"></span></button>
     <button type="button" class="top-tab" id="tabPay">정산 · 3.3%</button>
     <button type="button" class="top-tab" id="tabSettings">설정</button>
   </div>
@@ -1151,6 +1372,28 @@ body.cal-only .wrap { padding-top: 12px; }
     </section>
   </div>
 
+  <div id="chatView" style="display:none;flex-direction:column;">
+    <section class="chat-card" id="chatCard">
+      <div class="chat-top">
+        <div class="chat-sender-wrap">
+          <span class="chat-sender-lbl">보내는 사람</span>
+          <div class="chat-senders" id="chatSenderPills"></div>
+          <select class="chat-sender-all" id="chatSenderAll" aria-label="전체 알바 선택"></select>
+        </div>
+        <div class="chat-sync-row">
+          <span class="chat-sync-dot off" id="chatSyncDot"></span>
+          <span class="chat-sync-text" id="chatSyncText">미연결</span>
+          <button type="button" class="sub-btn chat-refresh-btn" id="chatRefreshBtn">새로고침</button>
+        </div>
+      </div>
+      <div class="chat-msg-list" id="chatMsgList" aria-live="polite"></div>
+      <div class="chat-composer">
+        <textarea id="chatInput" rows="1" placeholder="메시지 입력..." maxlength="500" aria-label="메시지 입력"></textarea>
+        <button type="button" id="chatSendBtn">전송</button>
+      </div>
+    </section>
+  </div>
+
 </div>
 
 <script>
@@ -1159,11 +1402,31 @@ body.cal-only .wrap { padding-top: 12px; }
   const SHIFT_PREFIX = 'shift:';
   const MEMO_PREFIX = 'memo:';
   const DAILY_PREFIX = 'daily:';
+  /* 매장 채팅: 출퇴근 데이터와 같은 클라우드 페이로드(state)에 chatMessages/deletedChatIds로 들어간다 */
+  const CHAT_MSG_KEY = 'chatMessages';
+  const CHAT_DEL_KEY = 'deletedChatIds';
+  const CHAT_SENDER_KEY = 'alba_chat_sender_v1';
+  const CHAT_READ_KEY = 'lastReadChatTs';
+  const CHAT_MAX_MESSAGES = 300;
+  const CHAT_MAX_DELETED = 500;
+  const CHAT_ROLE_OWNER = '사장님';
+  const CHAT_ROLE_MANAGER = '제과장님';
 
   let workers = [];
   let shifts = [];
   let memos = [];
   let dailyMemos = [];
+  let chatMessages = [];
+  let deletedChatIds = [];
+  let chatLastReadTs = 0;
+  let chatScrollToBottom = true;
+  let chatRenderedCount = -1;
+  let confirmDeleteChatId = null;
+  let confirmDeleteChatTimer = null;
+  let chatNoticeMsg = '';
+  let chatNoticeIsError = false;
+  let chatNoticeTimer = null;
+  let chatRefreshing = false;
   let selectedWorkerId = 'all';
   let editingShiftId = null;
   let confirmDeleteWorkerId = null;
@@ -1223,13 +1486,175 @@ body.cal-only .wrap { padding-top: 12px; }
     return y + '-' + String(m + 1).padStart(2, '0') + '-' + String(d).padStart(2, '0');
   }
 
+  /* ===== 매장 채팅 (보내는 사람 · 메시지 정리 · 읽음/배지) ===== */
+  function persistChatData() {
+    try {
+      localStorage.setItem(CHAT_MSG_KEY, JSON.stringify(chatMessages));
+      localStorage.setItem(CHAT_DEL_KEY, JSON.stringify(deletedChatIds));
+    } catch (e) {}
+  }
+  function sanitizeChatMessage(m) {
+    if (!m || typeof m !== 'object' || typeof m.id !== 'string' || !m.id) return null;
+    if (typeof m.text !== 'string') return null;
+    return {
+      id: m.id,
+      sender: (typeof m.sender === 'string' && m.sender) ? m.sender : CHAT_ROLE_MANAGER,
+      text: m.text,
+      ts: Number(m.ts) || 0
+    };
+  }
+  /* 로컬·원격 채팅을 id 기준 합집합으로 합친다 (삭제 tombstone 제외, 오래된 300개 초과는 버림) */
+  function buildChatData(msgLists, delLists) {
+    const delSet = new Set();
+    delLists.forEach(list => {
+      if (!Array.isArray(list)) return;
+      list.forEach(id => { if (typeof id === 'string' && id) delSet.add(id); });
+    });
+    const byId = new Map();
+    msgLists.forEach(list => {
+      if (!Array.isArray(list)) return;
+      list.forEach(raw => {
+        const m = sanitizeChatMessage(raw);
+        if (!m || delSet.has(m.id) || byId.has(m.id)) return;
+        byId.set(m.id, m);
+      });
+    });
+    const msgs = Array.from(byId.values()).sort((a, b) => (a.ts - b.ts) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    const cappedMsgs = msgs.length > CHAT_MAX_MESSAGES ? msgs.slice(msgs.length - CHAT_MAX_MESSAGES) : msgs;
+    let dels = Array.from(delSet);
+    if (dels.length > CHAT_MAX_DELETED) dels = dels.slice(dels.length - CHAT_MAX_DELETED);
+    return { messages: cappedMsgs, deletedIds: dels };
+  }
+  function chatStateSnapshot() {
+    return JSON.stringify({ m: chatMessages, d: deletedChatIds });
+  }
+  function remoteChatSnapshot(state) {
+    const b = buildChatData(
+      [state && state[CHAT_MSG_KEY]],
+      [state && state[CHAT_DEL_KEY]]
+    );
+    return JSON.stringify({ m: b.messages, d: b.deletedIds });
+  }
+  /* 클라우드 상태의 채팅을 로컬과 합친다 (출퇴근·메모·직원 목록은 건드리지 않음) */
+  function mergeChatFromState(state) {
+    if (!state || typeof state !== 'object') return false;
+    const remoteMsgs = Array.isArray(state[CHAT_MSG_KEY]) ? state[CHAT_MSG_KEY] : [];
+    const remoteDels = Array.isArray(state[CHAT_DEL_KEY]) ? state[CHAT_DEL_KEY] : [];
+    if (remoteMsgs.length === 0 && remoteDels.length === 0) return false;
+    const merged = buildChatData([chatMessages, remoteMsgs], [deletedChatIds, remoteDels]);
+    const after = JSON.stringify({ m: merged.messages, d: merged.deletedIds });
+    if (chatStateSnapshot() === after) return false;
+    chatMessages = merged.messages;
+    deletedChatIds = merged.deletedIds;
+    persistChatData();
+    return true;
+  }
+  function getSavedChatSender() {
+    try { return localStorage.getItem(CHAT_SENDER_KEY) || ''; } catch (e) { return ''; }
+  }
+  function chatWorkerNames() {
+    const names = [];
+    workers.forEach(w => { if (w && w.name && names.indexOf(w.name) === -1) names.push(w.name); });
+    return names;
+  }
+  /* 기본 발신자: 사장님 폰(calendar)은 사장님, 매장 태블릿(full)은 제과장님 */
+  function myChatSender() {
+    const saved = getSavedChatSender();
+    const fallback = isCalendarOnly() ? CHAT_ROLE_OWNER : CHAT_ROLE_MANAGER;
+    if (!saved) return fallback;
+    if (saved === CHAT_ROLE_OWNER || saved === CHAT_ROLE_MANAGER) return saved;
+    if (chatWorkerNames().indexOf(saved) !== -1) return saved;
+    return fallback;
+  }
+  function setChatSender(name) {
+    if (!name) return;
+    try { localStorage.setItem(CHAT_SENDER_KEY, name); } catch (e) {}
+  }
+  /* 지금 근무 중인 알바생: 열린 출근 기록(!end) 또는 예약된 시간대 안(getActiveShift) */
+  function activeChatWorkers(now) {
+    const t = (typeof now === 'number') ? now : Date.now();
+    const out = [];
+    workers.forEach(w => {
+      if (!w || !w.name || out.indexOf(w.name) !== -1) return;
+      if (getActiveShift(w.id, t)) out.push(w.name);
+    });
+    return out;
+  }
+  function unreadChatCount() {
+    const me = myChatSender();
+    let n = 0;
+    chatMessages.forEach(m => {
+      if (m.ts > chatLastReadTs && m.sender !== me) n++;
+    });
+    return n;
+  }
+  function markChatRead() {
+    let maxTs = Date.now();
+    chatMessages.forEach(m => { if (m.ts > maxTs) maxTs = m.ts; });
+    if (maxTs > chatLastReadTs) {
+      chatLastReadTs = maxTs;
+      try { localStorage.setItem(CHAT_READ_KEY, String(chatLastReadTs)); } catch (e) {}
+    }
+  }
+  function updateChatBadge() {
+    const badge = document.getElementById('chatTabBadge');
+    if (!badge) return;
+    const n = unreadChatCount();
+    if (n <= 0) {
+      badge.style.display = 'none';
+      badge.textContent = '';
+    } else {
+      badge.style.display = 'inline-block';
+      badge.textContent = n > 99 ? '99+' : String(n);
+    }
+  }
+  const CHAT_SYNC_TEXT = { off: '미연결', idle: '확인 중…', live: '실시간 공유 중', offline: '오프라인', manual: '수동 동기화' };
+  function updateChatSyncUI() {
+    const dot = document.getElementById('chatSyncDot');
+    const txt = document.getElementById('chatSyncText');
+    if (dot) dot.className = 'chat-sync-dot ' + (syncStatus || 'off');
+    if (txt) {
+      if (chatNoticeMsg) {
+        txt.textContent = chatNoticeMsg;
+        txt.className = 'chat-sync-text' + (chatNoticeIsError ? ' err' : ' ok');
+      } else {
+        txt.textContent = CHAT_SYNC_TEXT[syncStatus] || CHAT_SYNC_TEXT.off;
+        txt.className = 'chat-sync-text';
+      }
+    }
+  }
+  function setChatNotice(text, isError) {
+    chatNoticeMsg = text || '';
+    chatNoticeIsError = !!isError;
+    if (chatNoticeTimer) { clearTimeout(chatNoticeTimer); chatNoticeTimer = null; }
+    if (chatNoticeMsg) {
+      chatNoticeTimer = setTimeout(() => {
+        chatNoticeMsg = '';
+        chatNoticeIsError = false;
+        chatNoticeTimer = null;
+        updateChatSyncUI();
+      }, 4500);
+    }
+    updateChatSyncUI();
+  }
+
   /* ===== 실시간 공유 (Firebase Realtime Database REST, 외부 SDK 없음) ===== */
+  function isChatDataKey(k) {
+    return k === CHAT_MSG_KEY || k === CHAT_DEL_KEY;
+  }
   function isDataKey(k) {
     if (!k) return false;
+    if (isChatDataKey(k)) return true;
     for (let i = 0; i < DATA_PREFIXES.length; i++) {
       if (k.indexOf(DATA_PREFIXES[i]) === 0) return true;
     }
     return false;
+  }
+  /* 출퇴근·메모 등 채팅을 제외한 상태만 정렬해 비교용으로 만든다 */
+  function attendanceOnlyState(st) {
+    const out = {};
+    Object.keys(st || {}).sort().forEach(k => { if (isDataKey(k) && !isChatDataKey(k)) out[k] = st[k]; });
+    return out;
   }
   function normalizeDbUrl(u) {
     return String(u || '').trim().replace(/\/+$/, '');
@@ -1327,17 +1752,22 @@ body.cal-only .wrap { padding-top: 12px; }
     if (shifts.length > 0 || memos.length > 0) return true;
     return workers.some(w => w.name && w.name !== '알바생 1' && w.name !== '알바생 2');
   }
+  function localHasAnyData() {
+    if (localHasRealData()) return true;
+    return chatMessages.length > 0 || deletedChatIds.length > 0;
+  }
   function applyRemoteState(state) {
     applyingRemote = true;
     try {
+      mergeChatFromState(state);
       const remove = [];
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
-        if (isDataKey(k)) remove.push(k);
+        if (isDataKey(k) && !isChatDataKey(k)) remove.push(k);
       }
       remove.forEach(k => localStorage.removeItem(k));
       Object.keys(state || {}).forEach(k => {
-        if (!isDataKey(k)) return;
+        if (!isDataKey(k) || isChatDataKey(k)) return;
         try { localStorage.setItem(k, JSON.stringify(state[k])); } catch (e) {}
       });
       loadAll();
@@ -1353,7 +1783,9 @@ body.cal-only .wrap { padding-top: 12px; }
   function safeRerender() {
     const ae = document.activeElement;
     const tag = ae ? ae.tagName : '';
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+    /* 채팅 입력창은 render()가 건드리지 않으므로, 입력 중에도 새 메시지를 바로 그린다 */
+    const inChatInput = ae && ae.id === 'chatInput';
+    if (!inChatInput && (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT')) {
       pendingSafeRender = true;
       return;
     }
@@ -1403,6 +1835,7 @@ body.cal-only .wrap { padding-top: 12px; }
     if (calToggle) calToggle.checked = isCalendarOnly();
     const autoToggle = document.getElementById('autoSyncToggle');
     if (autoToggle) autoToggle.checked = syncCfg.autoSync !== false;
+    updateChatSyncUI();
   }
   function fillSettingsInputs() {
     const dbInp = document.getElementById('cfgDbUrl');
@@ -1452,9 +1885,15 @@ body.cal-only .wrap { padding-top: 12px; }
     const seq = changeSeq;
     const dbAtStart = syncCfg.dbUrl;
     const roomAtStart = syncCfg.roomKey;
-    const now = Date.now();
-    const payload = { state: collectState(), updatedAt: now, deviceId: syncCfg.deviceId };
+    let now = Date.now();
     try {
+      /* 다른 기기가 그사이 보낸 채팅은 id 기준으로 합쳐서 올린다 (서로 덮어쓰기 방지) */
+      try {
+        const remoteNow = await fetchData();
+        if (remoteNow && remoteNow.state) mergeChatFromState(remoteNow.state);
+      } catch (eRemote) {}
+      now = Date.now();
+      const payload = { state: collectState(), updatedAt: now, deviceId: syncCfg.deviceId };
       let res = await fetch(syncBaseUrl() + '/data.json?print=silent', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
@@ -1510,16 +1949,30 @@ body.cal-only .wrap { padding-top: 12px; }
     try {
       const meta = await fetchMeta();
       if (!meta) {
-        if (localHasRealData()) {
+        if (localHasAnyData()) {
           const ok = await uploadLocalData();
           if (ok) initialResolved = true;
         } else { markSynced(0); initialResolved = true; setSyncStatusLive(); }
         return;
       }
-      if (meta.updatedAt === syncCfg.lastSyncedAt) { initialResolved = true; setSyncStatusLive(); return; }
+      if (meta.updatedAt === syncCfg.lastSyncedAt) {
+        if (dirtyLocal) {
+          const ok = await uploadLocalData();
+          if (ok) initialResolved = true;
+          return;
+        }
+        initialResolved = true;
+        setSyncStatusLive();
+        return;
+      }
       const data = await fetchData();
+      let chatNeedsPush = false;
+      if (data && data.state) {
+        mergeChatFromState(data.state);
+        chatNeedsPush = chatStateSnapshot() !== remoteChatSnapshot(data.state);
+      }
       if (!data || !stateHasRealData(data.state)) {
-        if (localHasRealData()) {
+        if (localHasRealData() || chatNeedsPush) {
           const ok = await uploadLocalData();
           if (ok) initialResolved = true;
         } else { markSynced(meta.updatedAt); initialResolved = true; setSyncStatusLive(); }
@@ -1530,9 +1983,16 @@ body.cal-only .wrap { padding-top: 12px; }
         markSynced(meta.updatedAt);
         initialResolved = true;
         setSyncStatusLive();
+        if (chatNeedsPush) await uploadLocalData();
         return;
       }
-      if (JSON.stringify(normalizeState(collectState())) === JSON.stringify(normalizeState(data.state))) {
+      /* 채팅은 이미 합쳐 두었고, 출퇴근·메모 같은 나머지 기록만 비교한다 */
+      if (JSON.stringify(attendanceOnlyState(collectState())) === JSON.stringify(attendanceOnlyState(data.state))) {
+        if (chatNeedsPush || dirtyLocal) {
+          await uploadLocalData();
+          initialResolved = true;
+          return;
+        }
         markSynced(meta.updatedAt);
         initialResolved = true;
         setSyncStatusLive();
@@ -1569,7 +2029,7 @@ body.cal-only .wrap { padding-top: 12px; }
       const meta = await fetchMeta();
       if (!meta) {
         if (conflictPending) { conflictPending = null; updateSyncUI(); }
-        if (localHasRealData()) await uploadLocalData();
+        if (localHasAnyData()) await uploadLocalData();
         else setSyncStatusLive();
         return;
       }
@@ -1607,12 +2067,19 @@ body.cal-only .wrap { padding-top: 12px; }
         return;
       }
       if (uploadTimer) { clearTimeout(uploadTimer); uploadTimer = null; }
-      applyRemoteState(data.state);
+      const remoteState = data.state;
+      applyRemoteState(remoteState);
       conflictPending = null;
       dirtyLocal = false;
       markSynced(data.updatedAt || Date.now());
       setSyncStatusLive();
       setSyncNote('클라우드 기록을 이 폰에 적용했어요.');
+      /* 이 폰에만 있던 채팅 메시지는 합쳐진 상태를 다시 올려 맞춘다 */
+      if (remoteState && chatStateSnapshot() !== remoteChatSnapshot(remoteState)) {
+        dirtyLocal = true;
+        changeSeq++;
+        await uploadLocalData();
+      }
     } catch (e) {
       setSyncStatus('offline');
       setSyncNote('가져오지 못했어요 · 인터넷 연결을 확인해 주세요.');
@@ -1827,7 +2294,7 @@ body.cal-only .wrap { padding-top: 12px; }
     document.getElementById('calendarModeToggle').onchange = (e) => {
       syncCfg.viewMode = e.target.checked ? 'calendar' : 'full';
       persistSyncCfg();
-      if (isCalendarOnly()) activeTab = 'attend';
+      if (isCalendarOnly() && activeTab !== 'chat') activeTab = 'attend';
       render();
     };
     document.getElementById('toggleViewBtn').onclick = () => {
@@ -1857,6 +2324,12 @@ body.cal-only .wrap { padding-top: 12px; }
         markSynced(pend.data.updatedAt || pend.meta.updatedAt);
         setSyncStatusLive();
         setSyncNote('클라우드 기록으로 맞췄어요.');
+        /* 이 폰에만 있던 채팅은 합쳐진 상태로 다시 올린다 */
+        if (chatStateSnapshot() !== remoteChatSnapshot(pend.data.state)) {
+          dirtyLocal = true;
+          changeSeq++;
+          uploadLocalData();
+        }
       }
     };
   }
@@ -1878,6 +2351,8 @@ body.cal-only .wrap { padding-top: 12px; }
     shifts = [];
     memos = [];
     dailyMemos = [];
+    chatMessages = [];
+    deletedChatIds = [];
     const tk = todayKey();
     const expiredDailyKeys = [];
     for (let i = 0; i < localStorage.length; i++) {
@@ -1896,6 +2371,14 @@ body.cal-only .wrap { padding-top: 12px; }
     }
     expiredDailyKeys.forEach(k => localStorage.removeItem(k));
     if (expiredDailyKeys.length > 0 && !applyingRemote) scheduleUpload();
+    try {
+      const rawMsgs = JSON.parse(localStorage.getItem(CHAT_MSG_KEY) || '[]');
+      const rawDels = JSON.parse(localStorage.getItem(CHAT_DEL_KEY) || '[]');
+      const normChat = buildChatData([rawMsgs], [rawDels]);
+      chatMessages = normChat.messages;
+      deletedChatIds = normChat.deletedIds;
+    } catch (e) { chatMessages = []; deletedChatIds = []; }
+    try { chatLastReadTs = Number(localStorage.getItem(CHAT_READ_KEY)) || 0; } catch (e) { chatLastReadTs = 0; }
     dailyMemos.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
     if (workers.length === 0 && shifts.length === 0) {
       const w1 = { id: 'w1', name: '알바생 1', wage: 10320, createdAt: Date.now() };
@@ -2031,7 +2514,7 @@ body.cal-only .wrap { padding-top: 12px; }
     pendingSafeRender = false;
     const calOnly = isCalendarOnly();
     document.body.classList.toggle('cal-only', calOnly);
-    if (calOnly && activeTab !== 'attend') activeTab = 'attend';
+    if (calOnly && activeTab !== 'attend' && activeTab !== 'chat') activeTab = 'attend';
     if (!selectedDay) {
       const tNow = new Date();
       selectedDay = (tNow.getFullYear() === viewYear && tNow.getMonth() === viewMonth) ? tNow.getDate() : 1;
@@ -2566,11 +3049,16 @@ body.cal-only .wrap { padding-top: 12px; }
     document.getElementById('tabAttend').className = 'top-tab' + (activeTab === 'attend' ? ' active' : '');
     document.getElementById('tabPay').className = 'top-tab' + (activeTab === 'pay' ? ' active' : '');
     document.getElementById('tabSettings').className = 'top-tab' + (activeTab === 'settings' ? ' active' : '');
+    document.getElementById('tabChat').className = 'top-tab' + (activeTab === 'chat' ? ' active' : '');
     document.getElementById('attendView').style.display = activeTab === 'attend' ? 'flex' : 'none';
+    document.getElementById('chatView').style.display = activeTab === 'chat' ? 'flex' : 'none';
     document.getElementById('payView').style.display = (!calOnly && activeTab === 'pay') ? 'flex' : 'none';
     document.getElementById('settingsView').style.display = (!calOnly && activeTab === 'settings') ? 'flex' : 'none';
     fillSettingsInputs();
+    if (activeTab === 'chat') markChatRead();
     updateSyncUI();
+    updateChatBadge();
+    renderChat(now);
 
     renderPay(now);
     renderMemos();
@@ -2905,6 +3393,284 @@ body.cal-only .wrap { padding-top: 12px; }
     });
   }
 
+  /* ===== 채팅 탭 그리기 / 동작 ===== */
+  function renderChatSenders(now) {
+    const box = document.getElementById('chatSenderPills');
+    const sel = document.getElementById('chatSenderAll');
+    if (!box || !sel) return;
+    const prevScroll = box.scrollLeft;
+    box.innerHTML = '';
+    const me = myChatSender();
+    const active = activeChatWorkers(now);
+    const chips = [];
+    const pushChip = (name, isActive) => {
+      if (!name || chips.some(c => c.name === name)) return;
+      chips.push({ name: name, active: !!isActive });
+    };
+    if (isCalendarOnly()) {
+      /* 사장님 폰: 사장님 기본, 제과장님·현재 근무 중 알바생 */
+      pushChip(CHAT_ROLE_OWNER);
+      pushChip(CHAT_ROLE_MANAGER);
+      active.forEach(n => pushChip(n, true));
+    } else {
+      /* 매장 태블릿: 제과장님 우선, 현재 근무 중 알바생(초록 점), 사장님 */
+      pushChip(CHAT_ROLE_MANAGER);
+      active.forEach(n => pushChip(n, true));
+      pushChip(CHAT_ROLE_OWNER);
+    }
+    /* 전체 목록에서 고른 알바생 등 발신자가 위 칩에 없으면 따로 보여준다 */
+    if (!chips.some(c => c.name === me)) pushChip(me, active.indexOf(me) !== -1);
+
+    chips.forEach(c => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'chat-sender-pill' + (c.name === me ? ' active' : '');
+      b.setAttribute('aria-pressed', c.name === me ? 'true' : 'false');
+      if (c.active) {
+        const dot = document.createElement('span');
+        dot.className = 'chat-sender-dot';
+        dot.setAttribute('aria-hidden', 'true');
+        b.appendChild(dot);
+        b.title = c.name + ' · 근무 중';
+      }
+      b.appendChild(document.createTextNode(c.name));
+      b.onclick = () => {
+        if (myChatSender() === c.name) return;
+        setChatSender(c.name);
+        confirmDeleteChatId = null;
+        chatScrollToBottom = false;
+        render();
+      };
+      box.appendChild(b);
+    });
+    box.scrollLeft = prevScroll;
+    const activePill = box.querySelector('.chat-sender-pill.active');
+    if (activePill && (activePill.offsetLeft < box.scrollLeft || activePill.offsetLeft + activePill.offsetWidth > box.scrollLeft + box.clientWidth)) {
+      box.scrollLeft = Math.max(0, activePill.offsetLeft - 8);
+    }
+
+    /* 전체 알바 선택 드롭다운 (지금 근무 중이 아니어도 지정해 보낼 수 있게) */
+    const allNames = [CHAT_ROLE_OWNER, CHAT_ROLE_MANAGER].concat(chatWorkerNames());
+    const sig = allNames.join('|') + '#' + active.join('|');
+    if (sel.dataset.sig !== sig) {
+      sel.innerHTML = '';
+      const first = document.createElement('option');
+      first.value = '';
+      first.textContent = '전체 알바 ▾';
+      sel.appendChild(first);
+      allNames.forEach(name => {
+        const opt = document.createElement('option');
+        opt.value = name;
+        opt.textContent = active.indexOf(name) !== -1 ? name + ' · 근무중' : name;
+        sel.appendChild(opt);
+      });
+      sel.dataset.sig = sig;
+    }
+    sel.value = '';
+    sel.onchange = () => {
+      const picked = sel.value;
+      if (!picked) return;
+      setChatSender(picked);
+      confirmDeleteChatId = null;
+      chatScrollToBottom = false;
+      render();
+    };
+  }
+
+  function renderChat(now) {
+    const list = document.getElementById('chatMsgList');
+    if (!list) return;
+    renderChatSenders(now);
+    const visible = list.clientHeight > 0;
+    const prevTop = list.scrollTop;
+    const prevHeight = list.scrollHeight;
+    const prevClient = list.clientHeight;
+    const nearBottom = visible && (prevHeight - prevTop - prevClient < 80);
+    const prevCount = chatRenderedCount;
+    list.innerHTML = '';
+    if (chatMessages.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'chat-empty';
+      empty.textContent = '아직 메시지가 없어요. 첫 메시지를 보내 보세요!';
+      list.appendChild(empty);
+    } else {
+      const days = ['일', '월', '화', '수', '목', '금', '토'];
+      const me = myChatSender();
+      let lastDay = '';
+      chatMessages.forEach(m => {
+        const d = new Date(m.ts);
+        const dayKey = d.getFullYear() + '-' + d.getMonth() + '-' + d.getDate();
+        if (dayKey !== lastDay) {
+          lastDay = dayKey;
+          const sep = document.createElement('div');
+          sep.className = 'chat-day';
+          sep.textContent = d.getFullYear() + '년 ' + (d.getMonth() + 1) + '월 ' + d.getDate() + '일 (' + days[d.getDay()] + ')';
+          list.appendChild(sep);
+        }
+        const mine = m.sender === me;
+        const row = document.createElement('div');
+        row.className = 'chat-row ' + (mine ? 'me' : 'other');
+        const line = document.createElement('div');
+        line.className = 'chat-line';
+        const bubble = document.createElement('div');
+        bubble.className = 'chat-bubble';
+        /* XSS 방지: 메시지는 항상 textContent로만 넣는다 */
+        bubble.textContent = m.text;
+        const time = document.createElement('span');
+        time.className = 'chat-time';
+        time.textContent = formatHM(m.ts);
+        if (mine) {
+          const del = document.createElement('button');
+          del.type = 'button';
+          const armed = confirmDeleteChatId === m.id;
+          del.className = 'chat-del' + (armed ? ' armed' : '');
+          del.textContent = armed ? '삭제?' : '×';
+          del.setAttribute('aria-label', '내 메시지 삭제');
+          del.onclick = (ev) => {
+            ev.stopPropagation();
+            if (confirmDeleteChatId === m.id) { deleteChatMessage(m.id); return; }
+            armChatDelete(m.id);
+          };
+          line.append(del, time, bubble);
+          row.appendChild(line);
+        } else {
+          const col = document.createElement('div');
+          col.className = 'chat-col';
+          const sender = document.createElement('span');
+          sender.className = 'chat-sender';
+          sender.textContent = m.sender || '알바생';
+          line.append(bubble, time);
+          col.append(sender, line);
+          row.appendChild(col);
+        }
+        list.appendChild(row);
+      });
+    }
+    const grew = prevCount !== -1 && chatMessages.length > prevCount;
+    if (chatScrollToBottom || grew || (nearBottom && prevCount !== chatMessages.length)) {
+      list.scrollTop = list.scrollHeight;
+    } else {
+      list.scrollTop = prevTop;
+    }
+    chatRenderedCount = chatMessages.length;
+    chatScrollToBottom = false;
+  }
+
+  function armChatDelete(id) {
+    confirmDeleteChatId = id;
+    if (confirmDeleteChatTimer) clearTimeout(confirmDeleteChatTimer);
+    confirmDeleteChatTimer = setTimeout(() => {
+      confirmDeleteChatId = null;
+      confirmDeleteChatTimer = null;
+      render();
+    }, 3500);
+    render();
+  }
+
+  function deleteChatMessage(id) {
+    chatMessages = chatMessages.filter(m => m.id !== id);
+    if (deletedChatIds.indexOf(id) === -1) deletedChatIds.push(id);
+    if (deletedChatIds.length > CHAT_MAX_DELETED) deletedChatIds = deletedChatIds.slice(deletedChatIds.length - CHAT_MAX_DELETED);
+    confirmDeleteChatId = null;
+    if (confirmDeleteChatTimer) { clearTimeout(confirmDeleteChatTimer); confirmDeleteChatTimer = null; }
+    persistChatData();
+    chatScrollToBottom = false;
+    render();
+    if (isSyncConfigured()) {
+      pushChatChange().then(ok => {
+        if (ok) setChatNotice('메시지를 삭제했어요');
+        else if (chatNoticeMsg === '연결 확인 중…') setChatNotice('삭제를 동기화하지 못했어요 · 인터넷 연결을 확인해 주세요.', true);
+      });
+    }
+  }
+
+  /* 보내기·삭제 같은 명시적 동작은 수동 모드(autoSync=false)라도 바로 클라우드에 올린다 */
+  async function pushChatChange() {
+    if (!isSyncConfigured()) return false;
+    if (!initialResolved) {
+      setChatNotice('연결 확인 중…');
+      await connectRemote();
+    }
+    if (conflictPending) {
+      dirtyLocal = true;
+      changeSeq++;
+      setChatNotice('위 배너에서 기록을 먼저 맞춰 주세요. 메시지는 저장됐어요.', true);
+      return false;
+    }
+    if (!initialResolved) {
+      dirtyLocal = true;
+      changeSeq++;
+      setChatNotice('보내지 못했어요 · 인터넷 연결을 확인해 주세요.', true);
+      return false;
+    }
+    dirtyLocal = true;
+    changeSeq++;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      if (uploading) { await new Promise(r => setTimeout(r, 400)); continue; }
+      const ok = await uploadLocalData();
+      if (!ok) return false;
+      if (!dirtyLocal) return true;
+    }
+    return !dirtyLocal;
+  }
+
+  async function sendChatMessage() {
+    const inp = document.getElementById('chatInput');
+    if (!inp) return;
+    const txt = inp.value.trim();
+    if (!txt) return;
+    if (!isSyncConfigured()) {
+      setChatNotice('설정 탭에서 실시간 공유를 연결하면 보낼 수 있어요.', true);
+      return;
+    }
+    const ts = Date.now();
+    const msg = {
+      id: 'c_' + ts.toString(36) + '_' + Math.random().toString(36).slice(2, 6),
+      sender: myChatSender(),
+      text: txt,
+      ts: ts
+    };
+    chatMessages.push(msg);
+    if (chatMessages.length > CHAT_MAX_MESSAGES) chatMessages = chatMessages.slice(chatMessages.length - CHAT_MAX_MESSAGES);
+    persistChatData();
+    inp.value = '';
+    inp.style.height = 'auto';
+    chatScrollToBottom = true;
+    markChatRead();
+    render();
+    setChatNotice('보내는 중…');
+    const ok = await pushChatChange();
+    if (ok) {
+      setChatNotice('보냈어요 · ' + formatHM(Date.now()));
+    } else if (!chatNoticeMsg || chatNoticeMsg === '보내는 중…' || chatNoticeMsg === '연결 확인 중…') {
+      setChatNotice('보내지 못했어요 · 인터넷 연결을 확인해 주세요.', true);
+    }
+    updateChatBadge();
+  }
+
+  async function refreshChatNow() {
+    if (!isSyncConfigured()) {
+      setChatNotice('설정 탭에서 실시간 공유를 연결해 주세요.', true);
+      return;
+    }
+    if (chatRefreshing) return;
+    chatRefreshing = true;
+    const btn = document.getElementById('chatRefreshBtn');
+    if (btn) { btn.disabled = true; btn.textContent = '확인 중…'; }
+    setChatNotice('새 메시지를 확인하는 중…');
+    try {
+      if (!initialResolved) await connectRemote();
+      else await pollRemote(true);
+    } finally {
+      chatRefreshing = false;
+      if (btn) { btn.disabled = false; btn.textContent = '새로고침'; }
+    }
+    if (conflictPending) setChatNotice('양쪽에 기록이 달라요 · 위 배너에서 선택해 주세요.', true);
+    else if (syncStatus === 'offline' || !initialResolved) setChatNotice('불러오지 못했어요 · 인터넷 연결을 확인해 주세요.', true);
+    else setChatNotice('새로고침 완료 · ' + formatHM(Date.now()));
+    render();
+  }
+
   document.getElementById('addDailyBtn').onclick = () => {
     const inp = document.getElementById('dailyInput');
     const txt = inp.value.trim();
@@ -2932,6 +3698,32 @@ body.cal-only .wrap { padding-top: 12px; }
   document.getElementById('tabAttend').onclick = () => { activeTab = 'attend'; render(); };
   document.getElementById('tabPay').onclick = () => { activeTab = 'pay'; render(); };
   document.getElementById('tabSettings').onclick = () => { activeTab = 'settings'; render(); };
+  document.getElementById('tabChat').onclick = () => {
+    activeTab = 'chat';
+    chatScrollToBottom = true;
+    confirmDeleteChatId = null;
+    markChatRead();
+    render();
+    window.scrollTo(0, 0);
+    /* 채팅 탭을 열 때 조용히 한 번 최신 메시지를 받아온다 (수동 모드에서도) */
+    if (isSyncConfigured()) {
+      if (!initialResolved) connectRemote();
+      else pollRemote(true);
+    }
+  };
+  document.getElementById('chatSendBtn').onclick = () => { sendChatMessage(); };
+  document.getElementById('chatInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      sendChatMessage();
+    }
+  });
+  document.getElementById('chatInput').addEventListener('input', () => {
+    const el = document.getElementById('chatInput');
+    el.style.height = 'auto';
+    el.style.height = Math.min(el.scrollHeight, 96) + 'px';
+  });
+  document.getElementById('chatRefreshBtn').onclick = () => { refreshChatNow(); };
 
   function pickDefaultDayForMonth() {
     const t = new Date();
