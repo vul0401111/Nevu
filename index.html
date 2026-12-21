@@ -1585,10 +1585,31 @@ body.cal-only .wrap { padding-top: 12px; }
   /* ===== 매장 채팅 (보내는 사람 · 메시지 정리 · 읽음/배지) ===== */
   function persistChatData() {
     chatMessages = pruneChatImages(chatMessages);
-    try {
-      localStorage.setItem(CHAT_MSG_KEY, JSON.stringify(chatMessages));
+    const save = (msgs) => {
+      localStorage.setItem(CHAT_MSG_KEY, JSON.stringify(msgs));
       localStorage.setItem(CHAT_DEL_KEY, JSON.stringify(deletedChatIds));
-    } catch (e) {}
+    };
+    try {
+      save(chatMessages);
+    } catch (e) {
+      /* 저장 공간이 부족하면 가장 오래된 사진부터 만료 처리해 텍스트 기록·새 사진을 지킨다 */
+      let cur = chatMessages;
+      let guard = 0;
+      while (guard++ < CHAT_MAX_PHOTOS + 5) {
+        const idx = cur.findIndex(m => m && isValidChatImage(m.image));
+        if (idx === -1) break;
+        const copy = cur.slice();
+        const old = Object.assign({}, copy[idx]);
+        delete old.image;
+        old.imageExpired = true;
+        copy[idx] = old;
+        try {
+          save(copy);
+          chatMessages = copy;
+          break;
+        } catch (e2) { cur = copy; }
+      }
+    }
   }
   function isValidChatImage(v) {
     return typeof v === 'string' && v.length <= CHAT_IMAGE_DATA_MAX && CHAT_IMAGE_DATA_RE.test(v);
