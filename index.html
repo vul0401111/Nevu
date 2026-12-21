@@ -1215,6 +1215,78 @@ body.cal-only .wrap { padding-top: 12px; }
 }
 .chat-composer button:active { transform: scale(.96); }
 .chat-composer button:disabled { opacity: .45; }
+.chat-composer .chat-photo-btn {
+  background: var(--fill);
+  color: var(--text);
+  width: 40px;
+  padding: 0;
+  font-size: 19px;
+  line-height: 40px;
+  text-align: center;
+}
+/* 사진 말풍선 */
+.chat-bubble.has-photo { padding: 4px; }
+.chat-bubble .chat-photo {
+  display: block;
+  border-radius: 10px;
+  max-width: 220px;
+  max-height: 260px;
+  width: auto;
+  height: auto;
+  object-fit: cover;
+  cursor: pointer;
+  background: rgb(128 128 128 / .16);
+}
+.chat-bubble .chat-caption {
+  padding: 6px 8px 4px;
+  min-width: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+.chat-bubble .chat-photo-expired {
+  display: inline-block;
+  padding: 4px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  opacity: .72;
+  letter-spacing: -0.02em;
+}
+/* 전체화면 사진 크게 보기 */
+.chat-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, .92);
+  padding: 16px;
+}
+.chat-lightbox.open { display: flex; }
+.chat-lightbox img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 10px;
+}
+.chat-lightbox-close {
+  position: absolute;
+  top: calc(12px + env(safe-area-inset-top));
+  right: 12px;
+  appearance: none;
+  border: none;
+  background: rgba(255, 255, 255, .18);
+  color: #fff;
+  height: 40px;
+  padding: 0 16px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+}
+.chat-lightbox-close:active { transform: scale(.96); }
 </style>
 </head>
 <body>
@@ -1390,12 +1462,19 @@ body.cal-only .wrap { padding-top: 12px; }
       </div>
       <div class="chat-msg-list" id="chatMsgList" aria-live="polite"></div>
       <div class="chat-composer">
+        <button type="button" class="chat-photo-btn" id="chatPhotoBtn" aria-label="사진 보내기" title="사진 보내기">📷</button>
+        <input type="file" id="chatPhotoInput" accept="image/*" style="display:none">
         <textarea id="chatInput" rows="1" placeholder="메시지 입력..." maxlength="500" aria-label="메시지 입력"></textarea>
         <button type="button" id="chatSendBtn">전송</button>
       </div>
     </section>
   </div>
 
+</div>
+
+<div class="chat-lightbox" id="chatLightbox" role="dialog" aria-modal="true" aria-label="사진 크게 보기" aria-hidden="true">
+  <button type="button" class="chat-lightbox-close" id="chatLightboxClose">닫기</button>
+  <img id="chatLightboxImg" alt="채팅 사진">
 </div>
 
 <script>
@@ -1411,6 +1490,16 @@ body.cal-only .wrap { padding-top: 12px; }
   const CHAT_READ_KEY = 'lastReadChatTs';
   const CHAT_MAX_MESSAGES = 300;
   const CHAT_MAX_DELETED = 500;
+  /* 사진은 최신 30개만 클라우드에 싣고, 오래된 사진은 image를 지우고 imageExpired만 남긴다(무료 Spark 용량 절약) */
+  const CHAT_MAX_PHOTOS = 30;
+  const CHAT_PHOTO_MAX_DIM = 960;
+  const CHAT_PHOTO_QUALITY = 0.72;
+  const CHAT_PHOTO_MAX_B64 = 220000;
+  const CHAT_PHOTO_FALLBACK_DIM = 720;
+  const CHAT_PHOTO_FALLBACK_QUALITY = 0.62;
+  /* 렌더링·동기화 시 사진 data URL 검증(XSS 방지): jpeg/png/webp base64만 허용 */
+  const CHAT_IMAGE_DATA_RE = /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+  const CHAT_IMAGE_DATA_MAX = 400000;
   /* 발신자 표시는 '제과장님' 하나로 통일한다 (사장님 = 제과장님). '사장님'은 예전 저장값·메시지 호환용으로만 읽는다 */
   const CHAT_OWNER_LABEL = '제과장님';
   const CHAT_LEGACY_OWNER_LABEL = '사장님';
@@ -1433,6 +1522,7 @@ body.cal-only .wrap { padding-top: 12px; }
   let chatNoticeIsError = false;
   let chatNoticeTimer = null;
   let chatRefreshing = false;
+  let chatPhotoBusy = false;
   let selectedWorkerId = 'all';
   let editingShiftId = null;
   let confirmDeleteWorkerId = null;
@@ -1494,20 +1584,48 @@ body.cal-only .wrap { padding-top: 12px; }
 
   /* ===== 매장 채팅 (보내는 사람 · 메시지 정리 · 읽음/배지) ===== */
   function persistChatData() {
+    chatMessages = pruneChatImages(chatMessages);
     try {
       localStorage.setItem(CHAT_MSG_KEY, JSON.stringify(chatMessages));
       localStorage.setItem(CHAT_DEL_KEY, JSON.stringify(deletedChatIds));
     } catch (e) {}
   }
+  function isValidChatImage(v) {
+    return typeof v === 'string' && v.length <= CHAT_IMAGE_DATA_MAX && CHAT_IMAGE_DATA_RE.test(v);
+  }
   function sanitizeChatMessage(m) {
     if (!m || typeof m !== 'object' || typeof m.id !== 'string' || !m.id) return null;
-    if (typeof m.text !== 'string') return null;
-    return {
+    const text = typeof m.text === 'string' ? m.text : '';
+    const hasImage = isValidChatImage(m.image);
+    const expired = m.imageExpired === true && !hasImage;
+    /* 사진도 텍스트도 없는 메시지는 버린다(사진만 있는 메시지는 text=빈 문자열로 허용) */
+    if (!text && !hasImage && !expired) return null;
+    const out = {
       id: m.id,
       sender: normalizeChatSender((typeof m.sender === 'string' && m.sender) ? m.sender : CHAT_OWNER_LABEL),
-      text: m.text,
+      text: text,
       ts: Number(m.ts) || 0
     };
+    if (hasImage) out.image = m.image;
+    else if (expired) out.imageExpired = true;
+    return out;
+  }
+  /* 최신 CHAT_MAX_PHOTOS(30)개의 사진만 남기고, 그보다 오래된 사진은 image를 지워 만료 표시로 바꾼다 */
+  function pruneChatImages(msgs) {
+    if (!Array.isArray(msgs)) return [];
+    let kept = 0;
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      const m = msgs[i];
+      if (!m || !isValidChatImage(m.image)) continue;
+      kept++;
+      if (kept > CHAT_MAX_PHOTOS) {
+        const copy = Object.assign({}, m);
+        delete copy.image;
+        copy.imageExpired = true;
+        msgs[i] = copy;
+      }
+    }
+    return msgs;
   }
   /* 로컬·원격 채팅을 id 기준 합집합으로 합친다 (삭제 tombstone 제외, 오래된 300개 초과는 버림) */
   function buildChatData(msgLists, delLists) {
@@ -1521,12 +1639,15 @@ body.cal-only .wrap { padding-top: 12px; }
       if (!Array.isArray(list)) return;
       list.forEach(raw => {
         const m = sanitizeChatMessage(raw);
-        if (!m || delSet.has(m.id) || byId.has(m.id)) return;
-        byId.set(m.id, m);
+        if (!m || delSet.has(m.id)) return;
+        const cur = byId.get(m.id);
+        if (!cur) { byId.set(m.id, m); return; }
+        /* 같은 id면 사진이 살아 있는 쪽을 우선한다(만료 사본이 사진을 덮지 않게) */
+        if (!cur.image && m.image) byId.set(m.id, m);
       });
     });
     const msgs = Array.from(byId.values()).sort((a, b) => (a.ts - b.ts) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-    const cappedMsgs = msgs.length > CHAT_MAX_MESSAGES ? msgs.slice(msgs.length - CHAT_MAX_MESSAGES) : msgs;
+    const cappedMsgs = pruneChatImages(msgs.length > CHAT_MAX_MESSAGES ? msgs.slice(msgs.length - CHAT_MAX_MESSAGES) : msgs);
     let dels = Array.from(delSet);
     if (dels.length > CHAT_MAX_DELETED) dels = dels.slice(dels.length - CHAT_MAX_DELETED);
     return { messages: cappedMsgs, deletedIds: dels };
@@ -2390,6 +2511,11 @@ body.cal-only .wrap { padding-top: 12px; }
       const normChat = buildChatData([rawMsgs], [rawDels]);
       chatMessages = normChat.messages;
       deletedChatIds = normChat.deletedIds;
+      /* 정리된 결과(사진 30개 제한·만료 처리)를 저장소에도 바로 반영한다 */
+      try {
+        const normRaw = JSON.stringify(chatMessages);
+        if (localStorage.getItem(CHAT_MSG_KEY) !== normRaw) localStorage.setItem(CHAT_MSG_KEY, normRaw);
+      } catch (e) {}
     } catch (e) { chatMessages = []; deletedChatIds = []; }
     try { chatLastReadTs = Number(localStorage.getItem(CHAT_READ_KEY)) || 0; } catch (e) { chatLastReadTs = 0; }
     dailyMemos.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
@@ -3525,8 +3651,38 @@ body.cal-only .wrap { padding-top: 12px; }
         line.className = 'chat-line';
         const bubble = document.createElement('div');
         bubble.className = 'chat-bubble';
-        /* XSS 방지: 메시지는 항상 textContent로만 넣는다 */
-        bubble.textContent = m.text;
+        /* 사진은 검증된 data URL(jpeg/png/webp)만 img.src로 넣고, 텍스트는 항상 textContent로만 넣는다(XSS 방지) */
+        const hasImg = isValidChatImage(m.image);
+        const hasTxt = typeof m.text === 'string' && m.text.length > 0;
+        if (hasImg || m.imageExpired) bubble.classList.add('has-photo');
+        if (hasImg) {
+          const photo = document.createElement('img');
+          photo.className = 'chat-photo';
+          photo.src = m.image;
+          photo.alt = '채팅 사진';
+          photo.decoding = 'async';
+          photo.onclick = (ev) => { ev.stopPropagation(); openChatLightbox(m.image); };
+          bubble.appendChild(photo);
+          if (hasTxt) {
+            const cap = document.createElement('div');
+            cap.className = 'chat-caption';
+            cap.textContent = m.text;
+            bubble.appendChild(cap);
+          }
+        } else if (m.imageExpired) {
+          const ex = document.createElement('span');
+          ex.className = 'chat-photo-expired';
+          ex.textContent = '만료된 사진';
+          bubble.appendChild(ex);
+          if (hasTxt) {
+            const cap = document.createElement('div');
+            cap.className = 'chat-caption';
+            cap.textContent = m.text;
+            bubble.appendChild(cap);
+          }
+        } else {
+          bubble.textContent = m.text;
+        }
         const time = document.createElement('span');
         time.className = 'chat-time';
         time.textContent = formatHM(m.ts);
@@ -3659,6 +3815,133 @@ body.cal-only .wrap { padding-top: 12px; }
     updateChatBadge();
   }
 
+  /* ===== 채팅 사진 (클라이언트 압축 → data URL을 메시지에 직접 저장) ===== */
+  async function decodeChatImage(file) {
+    if (typeof createImageBitmap === 'function') {
+      try {
+        /* EXIF 방향을 반영해 디코딩한다 */
+        return await createImageBitmap(file, { imageOrientation: 'from-image' });
+      } catch (e) {
+        try { return await createImageBitmap(file); } catch (e2) {}
+      }
+    }
+    return await new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => { try { URL.revokeObjectURL(url); } catch (e) {} resolve(img); };
+      img.onerror = () => { try { URL.revokeObjectURL(url); } catch (e) {} reject(new Error('decode fail')); };
+      img.src = url;
+    });
+  }
+  function drawChatImageToJpeg(src, maxDim, quality) {
+    const sw = src.width || src.naturalWidth || 0;
+    const sh = src.height || src.naturalHeight || 0;
+    if (!sw || !sh) throw new Error('empty image');
+    const scale = Math.min(1, maxDim / Math.max(sw, sh));
+    const w = Math.max(1, Math.round(sw * scale));
+    const h = Math.max(1, Math.round(sh * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('no canvas');
+    /* JPEG는 투명 영역을 검게 만들기 때문에 흰 배경을 먼저 깐다 */
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(src, 0, 0, w, h);
+    return canvas.toDataURL('image/jpeg', quality);
+  }
+  async function compressChatImage(file) {
+    const src = await decodeChatImage(file);
+    try {
+      let dataUrl = drawChatImageToJpeg(src, CHAT_PHOTO_MAX_DIM, CHAT_PHOTO_QUALITY);
+      /* 너무 크면 720px·품질 0.62로 한 번 더 줄인다 */
+      if (dataUrl.length > CHAT_PHOTO_MAX_B64) {
+        dataUrl = drawChatImageToJpeg(src, CHAT_PHOTO_FALLBACK_DIM, CHAT_PHOTO_FALLBACK_QUALITY);
+      }
+      return dataUrl;
+    } finally {
+      if (src && typeof src.close === 'function') { try { src.close(); } catch (e) {} }
+    }
+  }
+  async function sendChatPhoto(file) {
+    if (!file || chatPhotoBusy) return;
+    if (file.type && !/^image\//.test(file.type)) {
+      setChatNotice('이미지 파일만 보낼 수 있어요.', true);
+      return;
+    }
+    if (!isSyncConfigured()) {
+      setChatNotice('설정 탭에서 실시간 공유를 연결하면 사진을 보낼 수 있어요.', true);
+      return;
+    }
+    chatPhotoBusy = true;
+    const pbtn = document.getElementById('chatPhotoBtn');
+    if (pbtn) pbtn.disabled = true;
+    setChatNotice('사진 압축·전송 중...');
+    try {
+      let dataUrl = '';
+      try {
+        dataUrl = await compressChatImage(file);
+      } catch (e) {
+        setChatNotice('사진을 변환하지 못했어요. 다른 사진으로 다시 시도해 주세요.', true);
+        return;
+      }
+      if (!isValidChatImage(dataUrl)) {
+        setChatNotice('사진을 보낼 수 없어요. 다른 사진으로 다시 시도해 주세요.', true);
+        return;
+      }
+      const inp = document.getElementById('chatInput');
+      const caption = inp ? inp.value.trim() : '';
+      const ts = Date.now();
+      const msg = {
+        id: 'c_' + ts.toString(36) + '_' + Math.random().toString(36).slice(2, 6),
+        sender: myChatSender(),
+        text: caption,
+        image: dataUrl,
+        ts: ts
+      };
+      chatMessages.push(msg);
+      if (chatMessages.length > CHAT_MAX_MESSAGES) chatMessages = chatMessages.slice(chatMessages.length - CHAT_MAX_MESSAGES);
+      chatMessages = pruneChatImages(chatMessages);
+      persistChatData();
+      if (inp) { inp.value = ''; inp.style.height = 'auto'; }
+      chatScrollToBottom = true;
+      markChatRead();
+      render();
+      /* 수동 모드(autoSync=false)라도 사진을 보낸 직후 바로 클라우드에 올린다 */
+      const ok = await pushChatChange();
+      if (ok) {
+        setChatNotice('사진을 보냈어요 · ' + formatHM(Date.now()));
+      } else if (!chatNoticeMsg || chatNoticeMsg === '사진 압축·전송 중...' || chatNoticeMsg === '연결 확인 중…' || chatNoticeMsg === '사진을 보내지 못했어요 · 인터넷 연결을 확인해 주세요.') {
+        setChatNotice('사진을 보내지 못했어요 · 인터넷 연결을 확인해 주세요.', true);
+      }
+      updateChatBadge();
+    } finally {
+      chatPhotoBusy = false;
+      const b = document.getElementById('chatPhotoBtn');
+      if (b) b.disabled = false;
+      const fi = document.getElementById('chatPhotoInput');
+      if (fi) fi.value = '';
+    }
+  }
+  function openChatLightbox(src) {
+    if (!isValidChatImage(src)) return;
+    const box = document.getElementById('chatLightbox');
+    const img = document.getElementById('chatLightboxImg');
+    if (!box || !img) return;
+    img.src = src;
+    box.classList.add('open');
+    box.setAttribute('aria-hidden', 'false');
+  }
+  function closeChatLightbox() {
+    const box = document.getElementById('chatLightbox');
+    const img = document.getElementById('chatLightboxImg');
+    if (!box) return;
+    box.classList.remove('open');
+    box.setAttribute('aria-hidden', 'true');
+    if (img) img.removeAttribute('src');
+  }
+
   async function refreshChatNow() {
     if (!isSyncConfigured()) {
       setChatNotice('설정 탭에서 실시간 공유를 연결해 주세요.', true);
@@ -3735,6 +4018,24 @@ body.cal-only .wrap { padding-top: 12px; }
     el.style.height = Math.min(el.scrollHeight, 96) + 'px';
   });
   document.getElementById('chatRefreshBtn').onclick = () => { refreshChatNow(); };
+  document.getElementById('chatPhotoBtn').onclick = () => {
+    const fi = document.getElementById('chatPhotoInput');
+    if (fi) fi.click();
+  };
+  document.getElementById('chatPhotoInput').addEventListener('change', (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (f) sendChatPhoto(f);
+  });
+  document.getElementById('chatLightboxClose').onclick = () => { closeChatLightbox(); };
+  document.getElementById('chatLightbox').addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) closeChatLightbox();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      const box = document.getElementById('chatLightbox');
+      if (box && box.classList.contains('open')) closeChatLightbox();
+    }
+  });
 
   function pickDefaultDayForMonth() {
     const t = new Date();
