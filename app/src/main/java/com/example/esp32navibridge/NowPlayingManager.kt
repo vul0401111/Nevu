@@ -39,6 +39,9 @@ object NowPlayingManager {
     private const val AUTO_PLAY_RETRY_INTERVAL_MS = 1000L
     private const val AUTO_PLAY_MAX_ATTEMPTS = 6
     private const val TICK_MS = 150L
+    // 재생/일시정지 명령 뒤 실제 상태가 바뀌었는지 확인하는 지연 (1차 확인 → 1차 재시도 → 2차 확인)
+    private const val TOGGLE_VERIFY_DELAY_MS = 450L
+    private const val TOGGLE_RETRY_VERIFY_DELAY_MS = 500L
     private const val COVER_SIZE = 96
     private const val ART_WAIT_MS = 4000L
     private const val LYRIC_MAX_CHARS = 24
@@ -219,9 +222,10 @@ object NowPlayingManager {
     }
 
     private fun pickSession(list: List<MediaController>) {
-        // 1) 멜론  2) 실제 재생 중인 세션  3) 제목이라도 있는 세션
+        // 1) 멜론(살아 있는 세션이거나 제목이 있는 세션)  2) 실제 재생 중인 세션  3) 제목이라도 있는 세션
         var best = list.firstOrNull { c ->
-            c.packageName == PKG_MELON && c.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE) != null
+            c.packageName == PKG_MELON &&
+                (isLiveSession(c) || c.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE) != null)
         }
         if (best == null) {
             best = list.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
@@ -593,40 +597,107 @@ object NowPlayingManager {
      *  - 세션이 없으면(멜론을 아직 안 켰거나 스와이프로 닫은 경우) 멜론을 실행한 뒤 재생을 보낸다.
      */
     private fun handleToggle() {
-        autoPlayToken++  // 앞서 예약된 자동 재생 시도 취소
+        val token = ++autoPlayToken  // 앞서 예약된 자동 재생·이전 토글 검증 취소
         autoPlayClickedAt = -1
         refreshSessions()
         val c = controller
-        if (isLiveSession(c)) {
-            toggleOnController(c!!)
+        if (!isLiveSession(c)) {
+            Log.i(TAG, "MEDIA_TOGGLE: 활성 미디어 세션 없음 → 멜론 자동 실행")
+            BleNaviManager.updateDebugLog("재생 버튼 → 멜론 자동 실행")
+            startMelonAutoPlay()
             return
         }
-        Log.i(TAG, "MEDIA_TOGGLE: 활성 미디어 세션 없음 → 멜론 자동 실행")
-        BleNaviManager.updateDebugLog("재생 버튼 → 멜론 자동 실행")
-        startMelonAutoPlay()
+        val ctrl = c!!
+        val wantPlaying = ctrl.playbackState?.state != PlaybackState.STATE_PLAYING
+        toggleOnController(ctrl, wantPlaying)
+        main.postDelayed({ verifyToggle(token, wantPlaying, attempt = 1) }, TOGGLE_VERIFY_DELAY_MS)
     }
 
-    /** STATE_NONE(세션 종료)이 아닌 컨트롤러를 살아 있는 세션으로 본다. */
+    /** 실제로 살아 있는(재생·일시정지·버퍼링·탐색 중) 세션인지. NONE·STOPPED·ERROR·null은 죽은 세션으로 본다. */
     private fun isLiveSession(c: MediaController?): Boolean {
-        if (c == null) return false
-        val state = c.playbackState?.state ?: return false
-        return state != PlaybackState.STATE_NONE
+        val state = c?.playbackState?.state ?: return false
+        return when (state) {
+            PlaybackState.STATE_PLAYING,
+            PlaybackState.STATE_PAUSED,
+            PlaybackState.STATE_BUFFERING,
+            PlaybackState.STATE_FAST_FORWARDING,
+            PlaybackState.STATE_REWINDING,
+            PlaybackState.STATE_SKIPPING_TO_NEXT,
+            PlaybackState.STATE_SKIPPING_TO_PREVIOUS,
+            PlaybackState.STATE_SKIPPING_TO_QUEUE_ITEM -> true
+            else -> false
+        }
     }
 
-    private fun toggleOnController(c: MediaController) {
+    private fun toggleOnController(c: MediaController, wantPlaying: Boolean) {
         try {
-            if (c.playbackState?.state == PlaybackState.STATE_PLAYING) {
-                c.transportControls.pause()
-                Log.i(TAG, "MEDIA_TOGGLE: pause ${c.packageName}")
-            } else {
+            if (wantPlaying) {
                 c.transportControls.play()
                 Log.i(TAG, "MEDIA_TOGGLE: play ${c.packageName}")
+            } else {
+                c.transportControls.pause()
+                Log.i(TAG, "MEDIA_TOGGLE: pause ${c.packageName}")
             }
         } catch (t: Throwable) {
             Log.i(TAG, "MEDIA_TOGGLE: transportControls 실패 ${t.javaClass.simpleName}")
         }
         lastMediaPacket = ""
         lastLyricKey = null
+    }
+
+    /**
+     * 명령 뒤 실제 상태가 wantPlaying이 됐는지 확인한다.
+     *  1차 실패: 같은 세션에 명시적 play()/pause() 한 번 재시도 후 500ms 뒤 2차 확인
+     *  2차 실패: 재생이면 멜론 자동 실행 경로, 일시정지면 토글 아닌 KEYCODE_MEDIA_PAUSE(마지막 수단)
+     */
+    private fun verifyToggle(token: Int, wantPlaying: Boolean, attempt: Int) {
+        if (token != autoPlayToken) return  // 다른 버튼 입력이 들어와 무효화됨
+        refreshSessions()
+        val cur = controller
+        val isNowPlaying = cur?.playbackState?.state == PlaybackState.STATE_PLAYING
+        if (cur != null && isNowPlaying == wantPlaying) {
+            lastMediaPacket = ""  // 보드 표시가 실제 상태와 어긋나지 않게 다음 틱에 다시 보내게 한다
+            Log.i(TAG, "MEDIA_TOGGLE 검증 성공(${attempt}차): ${cur.packageName} playing=$isNowPlaying")
+            return
+        }
+        if (attempt == 1) {
+            val live = cur?.takeIf { isLiveSession(it) }
+            if (live != null) {
+                try {
+                    if (wantPlaying) live.transportControls.play() else live.transportControls.pause()
+                    Log.i(TAG, "MEDIA_TOGGLE 검증 실패 → 재시도 ${if (wantPlaying) "play" else "pause"} ${live.packageName}")
+                } catch (t: Throwable) {
+                    Log.i(TAG, "MEDIA_TOGGLE 재시도 실패 ${t.javaClass.simpleName}")
+                }
+                BleNaviManager.updateDebugLog("재생/정지 재시도: ${if (wantPlaying) "재생" else "일시정지"}")
+            }
+            lastMediaPacket = ""
+            main.postDelayed({ verifyToggle(token, wantPlaying, attempt = 2) }, TOGGLE_RETRY_VERIFY_DELAY_MS)
+            return
+        }
+        if (wantPlaying) {
+            Log.i(TAG, "MEDIA_TOGGLE 검증 2차 실패 → 멜론 자동 실행")
+            BleNaviManager.updateDebugLog("재생 실패 → 멜론 자동 실행")
+            startMelonAutoPlay()  // autoPlayToken이 증가해 이 검증을 대체한다
+        } else {
+            Log.i(TAG, "MEDIA_TOGGLE 검증 2차 실패 → KEYCODE_MEDIA_PAUSE 전송")
+            BleNaviManager.updateDebugLog("일시정지 실패 → 미디어 일시정지 키")
+            dispatchMediaPause()
+            lastMediaPacket = ""
+            lastLyricKey = null
+        }
+    }
+
+    /** 토글이 아닌 명시적 일시정지 키. 재생을 되살릴 수 없어 마지막 수단으로만 쓴다. */
+    private fun dispatchMediaPause() {
+        val app = appContext ?: return
+        try {
+            val am = app.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE))
+            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PAUSE))
+        } catch (t: Throwable) {
+            Log.i(TAG, "MEDIA_TOGGLE: KEYCODE_MEDIA_PAUSE dispatch 실패 ${t.javaClass.simpleName}")
+        }
     }
 
     private fun startMelonAutoPlay() {
