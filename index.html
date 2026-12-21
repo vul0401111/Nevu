@@ -1045,6 +1045,8 @@ body.cal-only .wrap { padding-top: 12px; }
 .chat-senders {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  align-content: center;
   gap: 6px;
   flex: 1;
   min-width: 0;
@@ -1409,8 +1411,12 @@ body.cal-only .wrap { padding-top: 12px; }
   const CHAT_READ_KEY = 'lastReadChatTs';
   const CHAT_MAX_MESSAGES = 300;
   const CHAT_MAX_DELETED = 500;
-  const CHAT_ROLE_OWNER = '사장님';
-  const CHAT_ROLE_MANAGER = '제과장님';
+  /* 발신자 표시는 '제과장님' 하나로 통일한다 (사장님 = 제과장님). '사장님'은 예전 저장값·메시지 호환용으로만 읽는다 */
+  const CHAT_OWNER_LABEL = '제과장님';
+  const CHAT_LEGACY_OWNER_LABEL = '사장님';
+  function normalizeChatSender(name) {
+    return name === CHAT_LEGACY_OWNER_LABEL ? CHAT_OWNER_LABEL : name;
+  }
 
   let workers = [];
   let shifts = [];
@@ -1498,7 +1504,7 @@ body.cal-only .wrap { padding-top: 12px; }
     if (typeof m.text !== 'string') return null;
     return {
       id: m.id,
-      sender: (typeof m.sender === 'string' && m.sender) ? m.sender : CHAT_ROLE_MANAGER,
+      sender: normalizeChatSender((typeof m.sender === 'string' && m.sender) ? m.sender : CHAT_OWNER_LABEL),
       text: m.text,
       ts: Number(m.ts) || 0
     };
@@ -1550,21 +1556,28 @@ body.cal-only .wrap { padding-top: 12px; }
     return true;
   }
   function getSavedChatSender() {
-    try { return localStorage.getItem(CHAT_SENDER_KEY) || ''; } catch (e) { return ''; }
+    try {
+      const v = localStorage.getItem(CHAT_SENDER_KEY) || '';
+      /* 예전 기기에 '사장님'이 저장돼 있으면 '제과장님'으로 옮긴다 */
+      if (v === CHAT_LEGACY_OWNER_LABEL) {
+        localStorage.setItem(CHAT_SENDER_KEY, CHAT_OWNER_LABEL);
+        return CHAT_OWNER_LABEL;
+      }
+      return v;
+    } catch (e) { return ''; }
   }
   function chatWorkerNames() {
     const names = [];
     workers.forEach(w => { if (w && w.name && names.indexOf(w.name) === -1) names.push(w.name); });
     return names;
   }
-  /* 기본 발신자: 사장님 폰(calendar)은 사장님, 매장 태블릿(full)은 제과장님 */
+  /* 기본 발신자: 어느 기기든 제과장님(사장님). 저장된 발신자가 제과장님·등록 알바생이면 그 값을 쓴다 */
   function myChatSender() {
-    const saved = getSavedChatSender();
-    const fallback = isCalendarOnly() ? CHAT_ROLE_OWNER : CHAT_ROLE_MANAGER;
-    if (!saved) return fallback;
-    if (saved === CHAT_ROLE_OWNER || saved === CHAT_ROLE_MANAGER) return saved;
+    const saved = normalizeChatSender(getSavedChatSender());
+    if (!saved) return CHAT_OWNER_LABEL;
+    if (saved === CHAT_OWNER_LABEL) return saved;
     if (chatWorkerNames().indexOf(saved) !== -1) return saved;
-    return fallback;
+    return CHAT_OWNER_LABEL;
   }
   function setChatSender(name) {
     if (!name) return;
@@ -3408,15 +3421,13 @@ body.cal-only .wrap { padding-top: 12px; }
       chips.push({ name: name, active: !!isActive });
     };
     if (isCalendarOnly()) {
-      /* 사장님 폰: 사장님 기본, 제과장님·현재 근무 중 알바생 */
-      pushChip(CHAT_ROLE_OWNER);
-      pushChip(CHAT_ROLE_MANAGER);
+      /* 사장님 폰(달력 전용): 제과장님 기본, 현재 근무 중 알바생 */
+      pushChip(CHAT_OWNER_LABEL, false);
       active.forEach(n => pushChip(n, true));
     } else {
-      /* 매장 태블릿: 제과장님 우선, 현재 근무 중 알바생(초록 점), 사장님 */
-      pushChip(CHAT_ROLE_MANAGER);
+      /* 매장 태블릿: 현재 근무 중 알바생(초록 점) 먼저, 아무도 없으면 제과장님이 먼저 */
       active.forEach(n => pushChip(n, true));
-      pushChip(CHAT_ROLE_OWNER);
+      pushChip(CHAT_OWNER_LABEL, false);
     }
     /* 전체 목록에서 고른 알바생 등 발신자가 위 칩에 없으면 따로 보여준다 */
     if (!chips.some(c => c.name === me)) pushChip(me, active.indexOf(me) !== -1);
@@ -3450,7 +3461,7 @@ body.cal-only .wrap { padding-top: 12px; }
     }
 
     /* 전체 알바 선택 드롭다운 (지금 근무 중이 아니어도 지정해 보낼 수 있게) */
-    const allNames = [CHAT_ROLE_OWNER, CHAT_ROLE_MANAGER].concat(chatWorkerNames());
+    const allNames = [CHAT_OWNER_LABEL].concat(chatWorkerNames().filter(n => n !== CHAT_OWNER_LABEL));
     const sig = allNames.join('|') + '#' + active.join('|');
     if (sel.dataset.sig !== sig) {
       sel.innerHTML = '';
