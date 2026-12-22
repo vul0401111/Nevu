@@ -54,10 +54,54 @@ body {
   flex-direction: column;
   gap: 14px;
 }
-/* 채팅 탭에서는 아래 여백을 줄여 입력창이 화면 밖으로 밀리지 않게 한다 */
-body.chat-active .wrap {
-  padding-bottom: max(8px, env(safe-area-inset-bottom));
+/* 채팅 탭: 문서 전체를 스크롤하지 않고 보이는 화면 높이에 딱 맞는 flex-column으로 고정한다.
+   폰 글자 크기(WebView 글자 확대)·키보드·3버튼 내비게이션 바와 무관하게 입력창이 항상 전부 보이게 한다. */
+html.chat-active,
+html.chat-active body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
 }
+body.chat-active .wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: var(--vv-h, 100dvh);
+  max-height: var(--vv-h, 100dvh);
+  min-height: 0;
+  overflow: hidden;
+  padding-top: max(8px, env(safe-area-inset-top));
+  /* 입력창이 3버튼 바·화면 바닥에서 넉넉히 떨어져 보이게 (최소 24px) */
+  padding-bottom: max(24px, calc(env(safe-area-inset-bottom) + 16px));
+  box-sizing: border-box;
+}
+/* 키보드가 열려 화면이 아주 낮아졌을 때는 키보드 바로 위 여백을 살짝 줄여 메시지 목록 공간을 확보한다 */
+body.chat-active.kbd-open .wrap {
+  padding-bottom: 14px;
+}
+body.chat-active .wrap > * { flex: 0 0 auto; }
+body.chat-active #chatView { flex: 1 1 0%; min-height: 0; }
+body.chat-active header { padding: 0 2px; gap: 8px; min-width: 0; }
+body.chat-active .month-nav { display: none; }
+body.chat-active .title-col { min-width: 0; flex: 1 1 auto; }
+body.chat-active .title-col h1 { font-size: 19px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.chat-active .now-line { margin-top: 2px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.chat-active .top-tabs { padding: 4px; gap: 4px; }
+body.chat-active .top-tab { height: 36px; font-size: 11px; }
+body.chat-active .chat-card {
+  flex: 1 1 0%;
+  height: auto;
+  max-height: none;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+body.chat-active .chat-top { flex: 0 0 auto; gap: 6px; padding: 8px 10px; }
+body.chat-active .chat-msg-list { flex: 1 1 0%; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+body.chat-active .chat-composer { flex: 0 0 auto; padding: 8px 10px 12px; }
+body.chat-active.kbd-open .chat-composer { padding-bottom: 8px; }
 header {
   display: flex;
   align-items: center;
@@ -1024,7 +1068,7 @@ body.cal-only .wrap { padding-top: 12px; }
 }
 
 /* 채팅 탭 */
-#chatView { display: none; flex-direction: column; min-width: 0; }
+#chatView { display: none; flex-direction: column; min-width: 0; min-height: 0; }
 .chat-card {
   background: var(--card);
   border-radius: 20px;
@@ -1032,12 +1076,9 @@ body.cal-only .wrap { padding-top: 12px; }
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  height: calc(100vh - 208px);
-  height: calc(100dvh - 208px - env(safe-area-inset-bottom));
-  height: var(--chat-h, calc(100dvh - 208px - env(safe-area-inset-bottom)));
-  /* 키보드가 올라와 화면이 줄어들어도 카드가 줄어들 수 있어야 입력창이 가려지지 않는다 */
+  /* 고정 px 계산 대신 부모(#chatView)의 남은 공간을 전부 쓰고, 남는 만큼만 메시지 목록이 커진다 */
+  flex: 1 1 0%;
   min-height: 0;
-  max-height: 760px;
 }
 .chat-top {
   display: flex;
@@ -1067,14 +1108,16 @@ body.cal-only .wrap { padding-top: 12px; }
 .chat-sender-wrap { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .chat-sender-lbl { font-size: 11px; font-weight: 700; color: var(--quiet); white-space: nowrap; flex-shrink: 0; }
 .chat-senders {
+  position: relative;
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  align-content: center;
+  /* 큰 글씨에서도 발신자 칩이 두 줄로 내려가지 않고 한 줄에서 옆으로 스크롤되게 한다 */
+  flex-wrap: nowrap;
   gap: 6px;
   flex: 1;
   min-width: 0;
   overflow-x: auto;
+  overflow-y: hidden;
   padding: 2px;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
@@ -3249,7 +3292,12 @@ body.cal-only .wrap { padding-top: 12px; }
     document.getElementById('attendView').style.display = activeTab === 'attend' ? 'flex' : 'none';
     document.getElementById('chatView').style.display = activeTab === 'chat' ? 'flex' : 'none';
     document.body.classList.toggle('chat-active', activeTab === 'chat');
-    if (activeTab !== 'chat') document.documentElement.style.removeProperty('--chat-h');
+    document.documentElement.classList.toggle('chat-active', activeTab === 'chat');
+    if (activeTab !== 'chat') {
+      document.body.classList.remove('kbd-open');
+      document.documentElement.style.removeProperty('--vv-h');
+      document.documentElement.style.removeProperty('--chat-h');
+    }
     document.getElementById('payView').style.display = (!calOnly && activeTab === 'pay') ? 'flex' : 'none';
     document.getElementById('settingsView').style.display = (!calOnly && activeTab === 'settings') ? 'flex' : 'none';
     fillSettingsInputs();
@@ -3592,16 +3640,19 @@ body.cal-only .wrap { padding-top: 12px; }
   }
 
   /* ===== 채팅 탭 그리기 / 동작 ===== */
-  /* 채팅 카드를 지금 보이는 화면 높이(키보드·내비게이션 바 뺀 높이)에 맞춰 줄여 입력창이 항상 보이게 한다 */
+  /* 채팅 탭은 화면 높이(--vv-h)에 딱 맞춘 flex-column으로 고정한다.
+     카드 높이를 px로 계산하지 않고 flex: 1 1 0%로 남은 공간만 쓰므로 글자 크기·키보드·내비게이션 바와 무관하게 입력창이 항상 보인다. */
   function layoutChatCard() {
-    const card = document.getElementById('chatCard');
-    if (!card || activeTab !== 'chat') return;
+    if (activeTab !== 'chat') return;
     const vv = window.visualViewport;
     const vh = (vv && vv.height) ? vv.height : window.innerHeight;
-    const rect = card.getBoundingClientRect();
-    const top = Math.max(0, rect.top);
-    const avail = Math.max(150, Math.floor(vh - top - 10));
-    document.documentElement.style.setProperty('--chat-h', Math.min(avail, 760) + 'px');
+    document.documentElement.style.setProperty('--vv-h', Math.round(vh) + 'px');
+    /* 키보드가 올라와 보이는 높이가 낮아지면 하단 여백을 살짝 줄여 메시지 목록 공간을 확보한다 */
+    document.body.classList.toggle('kbd-open', vh < 520);
+    /* 문서·wrap이 스크롤되어 상단 배지가 밀려 올라가지 않도록 항상 맨 위로 고정한다 */
+    window.scrollTo(0, 0);
+    const wrap = document.querySelector('.wrap');
+    if (wrap && wrap.scrollTop) wrap.scrollTop = 0;
   }
   function updateChatNotifHint() {
     const box = document.getElementById('chatNotifHint');
@@ -4112,10 +4163,6 @@ body.cal-only .wrap { padding-top: 12px; }
       layoutChatCard();
       const list = document.getElementById('chatMsgList');
       if (list) list.scrollTop = list.scrollHeight;
-      const comp = document.querySelector('.chat-composer');
-      if (comp && typeof comp.scrollIntoView === 'function') {
-        try { comp.scrollIntoView({ block: 'end' }); } catch (e) {}
-      }
     }, 250);
   });
   document.getElementById('chatNotifBtn').onclick = () => {
