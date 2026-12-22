@@ -1559,6 +1559,10 @@ body.cal-only .wrap { padding-top: 12px; }
           <span>알림이 꺼져 있어 새 메시지가 와도 알려주지 못해요.</span>
           <button type="button" class="sub-btn chat-refresh-btn" id="chatNotifBtn">알림 켜기</button>
         </div>
+        <div class="chat-notif-hint" id="chatOverlayHint" style="display:none">
+          <span>카톡처럼 큰 팝업 받으려면 [다른 앱 위 표시 허용] 켜기</span>
+          <button type="button" class="sub-btn chat-refresh-btn" id="chatOverlayBtn">허용하기</button>
+        </div>
       </div>
       <div class="chat-msg-list" id="chatMsgList" aria-live="polite"></div>
       <div class="chat-composer">
@@ -3725,6 +3729,18 @@ body.cal-only .wrap { padding-top: 12px; }
     } catch (e) { need = false; }
     box.style.display = need ? 'flex' : 'none';
   }
+  /* v1.9+: 안드로이드 앱 안에서 '다른 앱 위에 표시' 권한이 없을 때만 카톡처럼 큰 팝업 안내를 보여 준다. 일반 브라우저·옛 APK에서는 숨김 */
+  function updateChatOverlayHint() {
+    const box = document.getElementById('chatOverlayHint');
+    if (!box) return;
+    let need = false;
+    try {
+      if (window.AlbaAndroid && typeof window.AlbaAndroid.hasOverlayPermission === 'function') {
+        need = !window.AlbaAndroid.hasOverlayPermission();
+      }
+    } catch (e) { need = false; }
+    box.style.display = need ? 'flex' : 'none';
+  }
   function renderChatSenders(now) {
     const box = document.getElementById('chatSenderPills');
     const sel = document.getElementById('chatSenderAll');
@@ -3811,6 +3827,7 @@ body.cal-only .wrap { padding-top: 12px; }
     if (!list) return;
     if (activeTab === 'chat') layoutChatCard();
     renderChatSenders(now);
+    updateChatOverlayHint();
     const visible = list.clientHeight > 0;
     const prevTop = list.scrollTop;
     const prevHeight = list.scrollHeight;
@@ -4187,7 +4204,8 @@ body.cal-only .wrap { padding-top: 12px; }
   document.getElementById('tabAttend').onclick = () => { activeTab = 'attend'; render(); };
   document.getElementById('tabPay').onclick = () => { activeTab = 'pay'; render(); };
   document.getElementById('tabSettings').onclick = () => { activeTab = 'settings'; render(); };
-  document.getElementById('tabChat').onclick = () => {
+  document.getElementById('tabChat').onclick = () => { openChatTab(); };
+  function openChatTab() {
     activeTab = 'chat';
     chatScrollToBottom = true;
     confirmDeleteChatId = null;
@@ -4195,6 +4213,7 @@ body.cal-only .wrap { padding-top: 12px; }
     render();
     layoutChatCard();
     updateChatNotifHint();
+    updateChatOverlayHint();
     const list = document.getElementById('chatMsgList');
     if (list) list.scrollTop = list.scrollHeight;
     window.scrollTo(0, 0);
@@ -4203,7 +4222,9 @@ body.cal-only .wrap { padding-top: 12px; }
       if (!initialResolved) connectRemote();
       else pollRemote(true);
     }
-  };
+  }
+  /* v1.9+: 큰 팝업의 [확인]·채팅 알림을 누르면 안드로이드(MainActivity)가 이 함수를 호출해 채팅 탭으로 전환한다 */
+  window.openChatTabFromNative = openChatTab;
   document.getElementById('chatSendBtn').onclick = () => { sendChatMessage(); };
   document.getElementById('chatInput').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
@@ -4233,6 +4254,14 @@ body.cal-only .wrap { padding-top: 12px; }
     } catch (e) {}
     setTimeout(updateChatNotifHint, 1200);
   };
+  document.getElementById('chatOverlayBtn').onclick = () => {
+    try {
+      if (window.AlbaAndroid && typeof window.AlbaAndroid.requestOverlayPermission === 'function') {
+        window.AlbaAndroid.requestOverlayPermission();
+      }
+    } catch (e) {}
+    setTimeout(updateChatOverlayHint, 1200);
+  };
   function bindChatViewport() {
     const onViewportChange = () => {
       if (activeTab !== 'chat') return;
@@ -4247,9 +4276,9 @@ body.cal-only .wrap { padding-top: 12px; }
     window.addEventListener('resize', onViewportChange);
     window.addEventListener('orientationchange', () => setTimeout(onViewportChange, 300));
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') updateChatNotifHint();
+      if (document.visibilityState === 'visible') { updateChatNotifHint(); updateChatOverlayHint(); }
     });
-    window.addEventListener('focus', updateChatNotifHint);
+    window.addEventListener('focus', () => { updateChatNotifHint(); updateChatOverlayHint(); });
   }
   document.getElementById('chatRefreshBtn').onclick = () => { refreshChatNow(); };
   document.getElementById('chatPhotoBtn').onclick = () => {
@@ -4323,6 +4352,7 @@ body.cal-only .wrap { padding-top: 12px; }
   loadAll();
   render();
   updateChatNotifHint();
+  updateChatOverlayHint();
   fillSettingsInputs();
   if (isSyncConfigured()) {
     if (syncCfg.autoSync) connectRemote(); else setSyncStatus('manual');

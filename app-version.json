@@ -1,7 +1,7 @@
 {
-  "versionCode": 9,
-  "versionName": "1.8",
+  "versionCode": 10,
+  "versionName": "1.9",
   "apkUrl": "https://vul0401111.github.io/Nevu/app/alba-attendance-latest.apk",
-  "sha256": "9e00fdfa4ba19ae7e3b68f6a5e9ef4926898b14a1e6fa76b658decfc02d1c157",
-  "notes": "앱 안에서 새 버전을 바로 확인하고 설치할 수 있어요. 설정 탭에 앱 버전과 [업데이트 확인] 버튼이 생겼어요."
+  "sha256": "41e10f905b6da931704213bb31bf3f5dcded27d4724fb0fe2e824d0e6e1d6132",
+  "notes": "카톡처럼 화면 위 큰 팝업 알림 추가 (확인/닫기 누를 때까지 유지). 설정에서 '다른 앱 위에 표시' 한 번만 켜면 바로 떠요."
 }
