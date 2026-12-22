@@ -1030,6 +1030,23 @@ header {
   min-height: 0;
   margin-top: 4px;
 }
+.app-update-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.app-update-row .app-version-text {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--quiet);
+}
+.app-update-row .app-version-text b {
+  color: var(--ink);
+}
+.app-update-row .sub-btn {
+  flex-shrink: 0;
+}
 
 .day-pay {
   margin-top: 12px;
@@ -1516,6 +1533,12 @@ body.cal-only .wrap { padding-top: 12px; }
       <div class="sync-info" id="syncInfo">연결되지 않음</div>
       <div class="sync-note" id="syncNote"></div>
       <div class="sync-info" style="margin-top:8px;color:var(--faint)">DB 주소와 방 코드는 이 기기에만 저장되며 공개 페이지에는 올라가지 않아요.</div>
+    </section>
+    <section class="card" id="appUpdateCard" style="display:none">
+      <div class="app-update-row">
+        <span class="app-version-text">앱 버전 <b id="appVersionLabel"></b></span>
+        <button type="button" class="sub-btn" id="appUpdateBtn">업데이트 확인</button>
+      </div>
     </section>
   </div>
 
@@ -2084,6 +2107,32 @@ body.cal-only .wrap { padding-top: 12px; }
     if (dbInp && document.activeElement !== dbInp) dbInp.value = syncCfg.dbUrl || '';
     if (roomInp && document.activeElement !== roomInp) roomInp.value = syncCfg.roomKey || '';
   }
+  /* 안드로이드 앱 안에서만(AlbaAndroid.checkAppUpdate 존재): 설정 탭 하단에 앱 버전·[업데이트 확인] 한 줄 표시. 일반 브라우저는 숨김 */
+  function setupAppUpdate() {
+    const card = document.getElementById('appUpdateCard');
+    if (!card) return;
+    let available = false;
+    try {
+      available = !!(window.AlbaAndroid && typeof window.AlbaAndroid.checkAppUpdate === 'function');
+    } catch (e) { available = false; }
+    card.style.display = available ? '' : 'none';
+    if (!available) return;
+    const label = document.getElementById('appVersionLabel');
+    if (label) {
+      let ver = '';
+      try {
+        if (typeof window.AlbaAndroid.getAppVersion === 'function') ver = String(window.AlbaAndroid.getAppVersion() || '');
+      } catch (e) { ver = ''; }
+      if (ver) label.textContent = 'v' + ver;
+    }
+  }
+  document.getElementById('appUpdateBtn').onclick = () => {
+    try {
+      if (window.AlbaAndroid && typeof window.AlbaAndroid.checkAppUpdate === 'function') {
+        window.AlbaAndroid.checkAppUpdate();
+      }
+    } catch (e) {}
+  };
   function setSyncNote(text) {
     syncNote = text || '';
     if (syncNoteTimer) clearTimeout(syncNoteTimer);
@@ -3311,6 +3360,7 @@ body.cal-only .wrap { padding-top: 12px; }
     document.getElementById('payView').style.display = (!calOnly && activeTab === 'pay') ? 'flex' : 'none';
     document.getElementById('settingsView').style.display = (!calOnly && activeTab === 'settings') ? 'flex' : 'none';
     fillSettingsInputs();
+    setupAppUpdate();
     if (activeTab === 'chat') markChatRead();
     updateSyncUI();
     updateChatBadge();
