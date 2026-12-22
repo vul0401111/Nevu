@@ -54,6 +54,10 @@ body {
   flex-direction: column;
   gap: 14px;
 }
+/* 채팅 탭에서는 아래 여백을 줄여 입력창이 화면 밖으로 밀리지 않게 한다 */
+body.chat-active .wrap {
+  padding-bottom: max(8px, env(safe-area-inset-bottom));
+}
 header {
   display: flex;
   align-items: center;
@@ -1030,7 +1034,9 @@ body.cal-only .wrap { padding-top: 12px; }
   overflow: hidden;
   height: calc(100vh - 208px);
   height: calc(100dvh - 208px - env(safe-area-inset-bottom));
-  min-height: 360px;
+  height: var(--chat-h, calc(100dvh - 208px - env(safe-area-inset-bottom)));
+  /* 키보드가 올라와 화면이 줄어들어도 카드가 줄어들 수 있어야 입력창이 가려지지 않는다 */
+  min-height: 0;
   max-height: 760px;
 }
 .chat-top {
@@ -1039,7 +1045,25 @@ body.cal-only .wrap { padding-top: 12px; }
   gap: 8px;
   padding: 11px 12px 10px;
   border-bottom: 1px solid rgb(128 128 128 / .16);
+  flex-shrink: 0;
 }
+.chat-notif-hint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 10px;
+  border-radius: 10px;
+  background: rgb(245 158 11 / .14);
+  color: #B45309;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+@media (prefers-color-scheme: dark) {
+  .chat-notif-hint { color: #FBBF24; }
+}
+.chat-notif-hint span { flex: 1; min-width: 0; }
+.chat-notif-hint button { height: 30px; padding: 0 10px; font-size: 12px; }
 .chat-sender-wrap { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .chat-sender-lbl { font-size: 11px; font-weight: 700; color: var(--quiet); white-space: nowrap; flex-shrink: 0; }
 .chat-senders {
@@ -1112,7 +1136,7 @@ body.cal-only .wrap { padding-top: 12px; }
 .chat-refresh-btn { height: 32px; padding: 0 12px; font-size: 12px; flex-shrink: 0; font-family: inherit; }
 .chat-refresh-btn:disabled { opacity: .5; }
 .chat-msg-list {
-  flex: 1;
+  flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
   background: var(--fill);
@@ -1180,6 +1204,7 @@ body.cal-only .wrap { padding-top: 12px; }
   padding: 10px 12px;
   background: var(--card);
   border-top: 1px solid rgb(128 128 128 / .16);
+  flex-shrink: 0;
 }
 .chat-composer textarea {
   appearance: none;
@@ -1459,10 +1484,14 @@ body.cal-only .wrap { padding-top: 12px; }
           <span class="chat-sync-text" id="chatSyncText">미연결</span>
           <button type="button" class="sub-btn chat-refresh-btn" id="chatRefreshBtn">새로고침</button>
         </div>
+        <div class="chat-notif-hint" id="chatNotifHint" style="display:none">
+          <span>알림이 꺼져 있어 새 메시지가 와도 알려주지 못해요.</span>
+          <button type="button" class="sub-btn chat-refresh-btn" id="chatNotifBtn">알림 켜기</button>
+        </div>
       </div>
       <div class="chat-msg-list" id="chatMsgList" aria-live="polite"></div>
       <div class="chat-composer">
-        <button type="button" class="chat-photo-btn" id="chatPhotoBtn" aria-label="사진 보내기" title="사진 보내기">📷</button>
+        <button type="button" class="chat-photo-btn" id="chatPhotoBtn" aria-label="카메라 · 사진 · 파일 첨부" title="카메라 · 사진 · 파일 첨부">📷</button>
         <input type="file" id="chatPhotoInput" accept="image/*" style="display:none">
         <textarea id="chatInput" rows="1" placeholder="메시지 입력..." maxlength="500" aria-label="메시지 입력"></textarea>
         <button type="button" id="chatSendBtn">전송</button>
@@ -1627,6 +1656,8 @@ body.cal-only .wrap { padding-top: 12px; }
       text: text,
       ts: Number(m.ts) || 0
     };
+    /* 보낸 기기 ID: 발신자 이름이 같아도 다른 기기 메시지는 알림이 가게 한다 */
+    if (typeof m.deviceId === 'string' && m.deviceId.trim()) out.deviceId = m.deviceId.trim().slice(0, 80);
     if (hasImage) out.image = m.image;
     else if (expired) out.imageExpired = true;
     return out;
@@ -1663,8 +1694,13 @@ body.cal-only .wrap { padding-top: 12px; }
         if (!m || delSet.has(m.id)) return;
         const cur = byId.get(m.id);
         if (!cur) { byId.set(m.id, m); return; }
-        /* 같은 id면 사진이 살아 있는 쪽을 우선한다(만료 사본이 사진을 덮지 않게) */
-        if (!cur.image && m.image) byId.set(m.id, m);
+        /* 같은 id면 사진이 살아 있는 쪽을 우선하고, deviceId는 있는 쪽을 남긴다 */
+        let merged = cur;
+        if (!cur.image && m.image) merged = m;
+        if (!merged.deviceId && (cur.deviceId || m.deviceId)) {
+          merged = Object.assign({}, merged, { deviceId: cur.deviceId || m.deviceId });
+        }
+        if (merged !== cur) byId.set(m.id, merged);
       });
     });
     const msgs = Array.from(byId.values()).sort((a, b) => (a.ts - b.ts) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -3212,6 +3248,8 @@ body.cal-only .wrap { padding-top: 12px; }
     document.getElementById('tabChat').className = 'top-tab' + (activeTab === 'chat' ? ' active' : '');
     document.getElementById('attendView').style.display = activeTab === 'attend' ? 'flex' : 'none';
     document.getElementById('chatView').style.display = activeTab === 'chat' ? 'flex' : 'none';
+    document.body.classList.toggle('chat-active', activeTab === 'chat');
+    if (activeTab !== 'chat') document.documentElement.style.removeProperty('--chat-h');
     document.getElementById('payView').style.display = (!calOnly && activeTab === 'pay') ? 'flex' : 'none';
     document.getElementById('settingsView').style.display = (!calOnly && activeTab === 'settings') ? 'flex' : 'none';
     fillSettingsInputs();
@@ -3554,6 +3592,28 @@ body.cal-only .wrap { padding-top: 12px; }
   }
 
   /* ===== 채팅 탭 그리기 / 동작 ===== */
+  /* 채팅 카드를 지금 보이는 화면 높이(키보드·내비게이션 바 뺀 높이)에 맞춰 줄여 입력창이 항상 보이게 한다 */
+  function layoutChatCard() {
+    const card = document.getElementById('chatCard');
+    if (!card || activeTab !== 'chat') return;
+    const vv = window.visualViewport;
+    const vh = (vv && vv.height) ? vv.height : window.innerHeight;
+    const rect = card.getBoundingClientRect();
+    const top = Math.max(0, rect.top);
+    const avail = Math.max(150, Math.floor(vh - top - 10));
+    document.documentElement.style.setProperty('--chat-h', Math.min(avail, 760) + 'px');
+  }
+  function updateChatNotifHint() {
+    const box = document.getElementById('chatNotifHint');
+    if (!box) return;
+    let need = false;
+    try {
+      if (window.AlbaAndroid && typeof window.AlbaAndroid.hasNotificationPermission === 'function') {
+        need = !window.AlbaAndroid.hasNotificationPermission();
+      }
+    } catch (e) { need = false; }
+    box.style.display = need ? 'flex' : 'none';
+  }
   function renderChatSenders(now) {
     const box = document.getElementById('chatSenderPills');
     const sel = document.getElementById('chatSenderAll');
@@ -3638,6 +3698,7 @@ body.cal-only .wrap { padding-top: 12px; }
   function renderChat(now) {
     const list = document.getElementById('chatMsgList');
     if (!list) return;
+    if (activeTab === 'chat') layoutChatCard();
     renderChatSenders(now);
     const visible = list.clientHeight > 0;
     const prevTop = list.scrollTop;
@@ -3818,6 +3879,7 @@ body.cal-only .wrap { padding-top: 12px; }
       text: txt,
       ts: ts
     };
+    if (syncCfg.deviceId) msg.deviceId = String(syncCfg.deviceId);
     chatMessages.push(msg);
     if (chatMessages.length > CHAT_MAX_MESSAGES) chatMessages = chatMessages.slice(chatMessages.length - CHAT_MAX_MESSAGES);
     persistChatData();
@@ -3921,6 +3983,7 @@ body.cal-only .wrap { padding-top: 12px; }
         image: dataUrl,
         ts: ts
       };
+      if (syncCfg.deviceId) msg.deviceId = String(syncCfg.deviceId);
       chatMessages.push(msg);
       if (chatMessages.length > CHAT_MAX_MESSAGES) chatMessages = chatMessages.slice(chatMessages.length - CHAT_MAX_MESSAGES);
       chatMessages = pruneChatImages(chatMessages);
@@ -4019,6 +4082,10 @@ body.cal-only .wrap { padding-top: 12px; }
     confirmDeleteChatId = null;
     markChatRead();
     render();
+    layoutChatCard();
+    updateChatNotifHint();
+    const list = document.getElementById('chatMsgList');
+    if (list) list.scrollTop = list.scrollHeight;
     window.scrollTo(0, 0);
     /* 채팅 탭을 열 때 조용히 한 번 최신 메시지를 받아온다 (수동 모드에서도) */
     if (isSyncConfigured()) {
@@ -4038,6 +4105,45 @@ body.cal-only .wrap { padding-top: 12px; }
     el.style.height = 'auto';
     el.style.height = Math.min(el.scrollHeight, 96) + 'px';
   });
+  /* 입력창을 누르면 키보드가 올라온 뒤에도 입력창과 최신 메시지가 보이도록 다시 맞춘다 */
+  document.getElementById('chatInput').addEventListener('focus', () => {
+    setTimeout(() => {
+      if (activeTab !== 'chat') return;
+      layoutChatCard();
+      const list = document.getElementById('chatMsgList');
+      if (list) list.scrollTop = list.scrollHeight;
+      const comp = document.querySelector('.chat-composer');
+      if (comp && typeof comp.scrollIntoView === 'function') {
+        try { comp.scrollIntoView({ block: 'end' }); } catch (e) {}
+      }
+    }, 250);
+  });
+  document.getElementById('chatNotifBtn').onclick = () => {
+    try {
+      if (window.AlbaAndroid && typeof window.AlbaAndroid.requestNotificationPermission === 'function') {
+        window.AlbaAndroid.requestNotificationPermission();
+      }
+    } catch (e) {}
+    setTimeout(updateChatNotifHint, 1200);
+  };
+  function bindChatViewport() {
+    const onViewportChange = () => {
+      if (activeTab !== 'chat') return;
+      layoutChatCard();
+      const list = document.getElementById('chatMsgList');
+      if (list) list.scrollTop = list.scrollHeight;
+    };
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', onViewportChange);
+      window.visualViewport.addEventListener('scroll', onViewportChange);
+    }
+    window.addEventListener('resize', onViewportChange);
+    window.addEventListener('orientationchange', () => setTimeout(onViewportChange, 300));
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') updateChatNotifHint();
+    });
+    window.addEventListener('focus', updateChatNotifHint);
+  }
   document.getElementById('chatRefreshBtn').onclick = () => { refreshChatNow(); };
   document.getElementById('chatPhotoBtn').onclick = () => {
     const fi = document.getElementById('chatPhotoInput');
@@ -4106,8 +4212,10 @@ body.cal-only .wrap { padding-top: 12px; }
   loadSyncCfg();
   applySetupHash();
   initSyncEvents();
+  bindChatViewport();
   loadAll();
   render();
+  updateChatNotifHint();
   fillSettingsInputs();
   if (isSyncConfigured()) {
     if (syncCfg.autoSync) connectRemote(); else setSyncStatus('manual');
