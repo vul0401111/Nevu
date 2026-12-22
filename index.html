@@ -1243,6 +1243,7 @@ body.cal-only .wrap { padding-top: 12px; }
 .chat-row.other .chat-bubble { background: var(--card); color: var(--text); border-top-left-radius: 4px; }
 .chat-row.me .chat-bubble { background: var(--key); color: var(--on-key); border-top-right-radius: 4px; }
 .chat-time { font-size: 10px; color: var(--faint); white-space: nowrap; flex-shrink: 0; padding-bottom: 2px; }
+.chat-unread { font-size: 11px; font-weight: 700; color: #d97706; line-height: 1; white-space: nowrap; flex-shrink: 0; padding-bottom: 2px; }
 .chat-del {
   appearance: none;
   border: none;
@@ -1590,6 +1591,9 @@ body.cal-only .wrap { padding-top: 12px; }
   /* 매장 채팅: 출퇴근 데이터와 같은 클라우드 페이로드(state)에 chatMessages/deletedChatIds로 들어간다 */
   const CHAT_MSG_KEY = 'chatMessages';
   const CHAT_DEL_KEY = 'deletedChatIds';
+  /* 기기별 마지막으로 읽은 메시지 ts: { [deviceId]: number } (카톡식 읽음 1 표시) */
+  const CHAT_READBY_KEY = 'chatReadBy';
+  const CHAT_READ_UPLOAD_DEBOUNCE_MS = 400;
   const CHAT_SENDER_KEY = 'alba_chat_sender_v1';
   const CHAT_READ_KEY = 'lastReadChatTs';
   const CHAT_MAX_MESSAGES = 300;
@@ -1617,6 +1621,8 @@ body.cal-only .wrap { padding-top: 12px; }
   let dailyMemos = [];
   let chatMessages = [];
   let deletedChatIds = [];
+  let chatReadBy = {};
+  let chatReadUploadTimer = null;
   let chatLastReadTs = 0;
   let chatScrollToBottom = true;
   let chatRenderedCount = -1;
@@ -1627,6 +1633,10 @@ body.cal-only .wrap { padding-top: 12px; }
   let chatNoticeTimer = null;
   let chatRefreshing = false;
   let chatPhotoBusy = false;
+  /* 매장 기기 채팅 발신자: 현재 근무자가 자동 기본, 이번 세션에 칩·드롭다운으로 직접 고른 사람이 있으면 그 사람 우선 */
+  let chatSenderManualPick = null;
+  let chatManualResetPending = false;
+  let chatLastActiveSig = null;
   let selectedWorkerId = 'all';
   let editingShiftId = null;
   let confirmDeleteWorkerId = null;
@@ -1784,28 +1794,65 @@ body.cal-only .wrap { padding-top: 12px; }
     if (dels.length > CHAT_MAX_DELETED) dels = dels.slice(dels.length - CHAT_MAX_DELETED);
     return { messages: cappedMsgs, deletedIds: dels };
   }
+  /* chatReadBy 정리: deviceId(문자열) → 양수 ts만 남긴다. 없는 기존 데이터는 {}로 본다 */
+  function sanitizeChatReadBy(raw) {
+    const out = {};
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+    Object.keys(raw).forEach(id => {
+      if (typeof id !== 'string' || !id || id.length > 80) return;
+      const ts = Number(raw[id]);
+      if (!isFinite(ts) || ts <= 0) return;
+      out[id] = Math.floor(ts);
+    });
+    return out;
+  }
+  /* 기기별 읽음 위치는 Math.max로 합쳐 서로 덮어쓰지 않게 한다 */
+  function mergeChatReadBy(lists) {
+    const out = {};
+    lists.forEach(raw => {
+      const o = sanitizeChatReadBy(raw);
+      Object.keys(o).forEach(id => { out[id] = Math.max(out[id] || 0, o[id]); });
+    });
+    return out;
+  }
+  function chatReadBySnapshot(obj) {
+    const out = {};
+    Object.keys(obj || {}).sort().forEach(id => { out[id] = obj[id]; });
+    return out;
+  }
+  function chatAttachSnapshot(messages, dels, readBy) {
+    return JSON.stringify({ m: messages, d: dels, r: chatReadBySnapshot(readBy) });
+  }
   function chatStateSnapshot() {
-    return JSON.stringify({ m: chatMessages, d: deletedChatIds });
+    return chatAttachSnapshot(chatMessages, deletedChatIds, chatReadBy);
   }
   function remoteChatSnapshot(state) {
     const b = buildChatData(
       [state && state[CHAT_MSG_KEY]],
       [state && state[CHAT_DEL_KEY]]
     );
-    return JSON.stringify({ m: b.messages, d: b.deletedIds });
+    const r = mergeChatReadBy([state && state[CHAT_READBY_KEY]]);
+    return chatAttachSnapshot(b.messages, b.deletedIds, r);
+  }
+  function persistChatReadBy() {
+    try { localStorage.setItem(CHAT_READBY_KEY, JSON.stringify(chatReadBy)); } catch (e) {}
   }
   /* 클라우드 상태의 채팅을 로컬과 합친다 (출퇴근·메모·직원 목록은 건드리지 않음) */
   function mergeChatFromState(state) {
     if (!state || typeof state !== 'object') return false;
     const remoteMsgs = Array.isArray(state[CHAT_MSG_KEY]) ? state[CHAT_MSG_KEY] : [];
     const remoteDels = Array.isArray(state[CHAT_DEL_KEY]) ? state[CHAT_DEL_KEY] : [];
-    if (remoteMsgs.length === 0 && remoteDels.length === 0) return false;
+    const remoteReadBy = sanitizeChatReadBy(state[CHAT_READBY_KEY]);
+    if (remoteMsgs.length === 0 && remoteDels.length === 0 && Object.keys(remoteReadBy).length === 0) return false;
     const merged = buildChatData([chatMessages, remoteMsgs], [deletedChatIds, remoteDels]);
-    const after = JSON.stringify({ m: merged.messages, d: merged.deletedIds });
+    const mergedReadBy = mergeChatReadBy([chatReadBy, remoteReadBy]);
+    const after = chatAttachSnapshot(merged.messages, merged.deletedIds, mergedReadBy);
     if (chatStateSnapshot() === after) return false;
     chatMessages = merged.messages;
     deletedChatIds = merged.deletedIds;
+    chatReadBy = mergedReadBy;
     persistChatData();
+    persistChatReadBy();
     return true;
   }
   function getSavedChatSender() {
@@ -1824,27 +1871,80 @@ body.cal-only .wrap { padding-top: 12px; }
     workers.forEach(w => { if (w && w.name && names.indexOf(w.name) === -1) names.push(w.name); });
     return names;
   }
-  /* 기본 발신자: 어느 기기든 제과장님(사장님). 저장된 발신자가 제과장님·등록 알바생이면 그 값을 쓴다 */
-  function myChatSender() {
-    const saved = normalizeChatSender(getSavedChatSender());
-    if (!saved) return CHAT_OWNER_LABEL;
-    if (saved === CHAT_OWNER_LABEL) return saved;
-    if (chatWorkerNames().indexOf(saved) !== -1) return saved;
-    return CHAT_OWNER_LABEL;
+  function isValidChatSenderName(name) {
+    return !!name && (name === CHAT_OWNER_LABEL || chatWorkerNames().indexOf(name) !== -1);
   }
-  function setChatSender(name) {
-    if (!name) return;
-    try { localStorage.setItem(CHAT_SENDER_KEY, name); } catch (e) {}
-  }
-  /* 지금 근무 중인 알바생: 열린 출근 기록(!end) 또는 예약된 시간대 안(getActiveShift) */
-  function activeChatWorkers(now) {
+  /* 지금 근무 중인 알바생: 열린 출근 기록(!end) 또는 예약된 시간대 안(getActiveShift). 가장 최근에 출근한 순서 */
+  function activeChatEntries(now) {
     const t = (typeof now === 'number') ? now : Date.now();
     const out = [];
     workers.forEach(w => {
-      if (!w || !w.name || out.indexOf(w.name) !== -1) return;
-      if (getActiveShift(w.id, t)) out.push(w.name);
+      if (!w || !w.name) return;
+      const sh = getActiveShift(w.id, t);
+      if (!sh) return;
+      const start = (typeof sh.start === 'number') ? sh.start : 0;
+      const ex = out.find(e => e.name === w.name);
+      if (ex) { if (start > ex.start) ex.start = start; return; }
+      out.push({ name: w.name, start: start });
     });
+    out.sort((a, b) => b.start - a.start);
     return out;
+  }
+  function activeChatWorkers(now) {
+    return activeChatEntries(now).map(e => e.name);
+  }
+  function autoChatSenderName(now) {
+    const active = activeChatEntries(now);
+    return active.length ? active[0].name : CHAT_OWNER_LABEL;
+  }
+  /* 기본 발신자
+     - 사장님 폰(달력 전용): 기존 그대로 저장된 값(기본 제과장님)
+     - 매장 기기: 현재 근무 중인 알바생(가장 최근 출근자)이 기본, 아무도 없으면 제과장님.
+       이번 세션에 직접 고른 사람이 있으면 근무자 변화 전까지 그 사람을 유지한다 */
+  function myChatSender(now) {
+    if (isCalendarOnly()) {
+      const saved = normalizeChatSender(getSavedChatSender());
+      if (!saved) return CHAT_OWNER_LABEL;
+      if (saved === CHAT_OWNER_LABEL) return saved;
+      if (chatWorkerNames().indexOf(saved) !== -1) return saved;
+      return CHAT_OWNER_LABEL;
+    }
+    if (chatSenderManualPick && isValidChatSenderName(chatSenderManualPick)) return chatSenderManualPick;
+    return autoChatSenderName(now);
+  }
+  function setChatSender(name, byUser) {
+    if (!name) return;
+    try { localStorage.setItem(CHAT_SENDER_KEY, name); } catch (e) {}
+    /* 매장 기기에서 사용자가 직접 고른 경우: 이번 세션의 수동 선택으로 기록(근무자 변화·채팅 탭 재진입 때 풀리고, 입력 중 바뀐 경우엔 전송 후 풀림) */
+    if (!isCalendarOnly() && byUser) {
+      chatSenderManualPick = name;
+      chatManualResetPending = false;
+    }
+  }
+  function isChatComposing() {
+    const inp = document.getElementById('chatInput');
+    return !!(inp && inp.value && inp.value.trim().length > 0);
+  }
+  function chatActiveSig(now) {
+    return activeChatEntries(now).map(e => e.name).join('|');
+  }
+  /* 매장 기기에서 근무 상태(출근·퇴근·예약 시작·종료)가 바뀌면 수동 선택을 풀고 현재 근무자로 따라간다.
+     단, 발신자를 직접 고른 뒤 메시지를 치는 중이면 보냈다고 바로 바뀌지 않게 전송 후까지 보류한다 */
+  function syncChatDefaultSender(now) {
+    const sig = chatActiveSig(now);
+    if (chatLastActiveSig === null) { chatLastActiveSig = sig; return; }
+    if (sig === chatLastActiveSig) return;
+    chatLastActiveSig = sig;
+    if (isCalendarOnly() || !chatSenderManualPick) return;
+    if (isChatComposing()) { chatManualResetPending = true; return; }
+    chatSenderManualPick = null;
+    chatManualResetPending = false;
+  }
+  function resetChatManualPickIfPending() {
+    if (isCalendarOnly() || !chatManualResetPending) return;
+    chatManualResetPending = false;
+    chatSenderManualPick = null;
+    render();
   }
   function unreadChatCount() {
     const me = myChatSender();
@@ -1861,6 +1961,47 @@ body.cal-only .wrap { padding-top: 12px; }
       chatLastReadTs = maxTs;
       try { localStorage.setItem(CHAT_READ_KEY, String(chatLastReadTs)); } catch (e) {}
     }
+    markChatReadBy();
+  }
+  /* 채팅 탭을 보고 있고 화면이 보일 때만: 최신 메시지 ts까지 읽음 위치를 내 기기 ID로 기록·업로드 */
+  function markChatReadBy() {
+    if (activeTab !== 'chat' || document.hidden) return false;
+    const myId = syncCfg.deviceId;
+    if (!myId) return false;
+    let latest = 0;
+    chatMessages.forEach(m => { if (m.ts > latest) latest = m.ts; });
+    if (latest <= 0) return false;
+    if (latest <= (Number(chatReadBy[myId]) || 0)) return false;
+    chatReadBy[myId] = latest;
+    persistChatReadBy();
+    scheduleChatReadUpload();
+    return true;
+  }
+  /* 연속 읽음 갱신은 400ms 디바운스로 묶어 올린다 (수동 동기화 모드에서도 채팅 읽음은 올림) */
+  function scheduleChatReadUpload() {
+    if (!isSyncConfigured()) return;
+    if (chatReadUploadTimer) clearTimeout(chatReadUploadTimer);
+    chatReadUploadTimer = setTimeout(() => {
+      chatReadUploadTimer = null;
+      pushChatChange();
+    }, CHAT_READ_UPLOAD_DEBOUNCE_MS);
+  }
+  /* 다른 기기 중 이 메시지 ts 이상을 읽은 기기가 있으면 true */
+  function isChatMessageReadByOtherDevice(m) {
+    const myId = syncCfg.deviceId || '';
+    const ts = Number(m && m.ts) || 0;
+    const ids = Object.keys(chatReadBy);
+    for (let i = 0; i < ids.length; i++) {
+      const id = ids[i];
+      if (!id || id === myId) continue;
+      if ((Number(chatReadBy[id]) || 0) >= ts) return true;
+    }
+    return false;
+  }
+  /* 내 기기에서 보낸 메시지인지: deviceId가 있으면 deviceId로, 예전 메시지는 발신자 이름으로 판정 */
+  function isMyDeviceChatMessage(m, senderName) {
+    if (m && typeof m.deviceId === 'string' && m.deviceId.trim()) return m.deviceId === syncCfg.deviceId;
+    return !!(m && m.sender === senderName);
   }
   function updateChatBadge() {
     const badge = document.getElementById('chatTabBadge');
@@ -1906,7 +2047,7 @@ body.cal-only .wrap { padding-top: 12px; }
 
   /* ===== 실시간 공유 (Firebase Realtime Database REST, 외부 SDK 없음) ===== */
   function isChatDataKey(k) {
-    return k === CHAT_MSG_KEY || k === CHAT_DEL_KEY;
+    return k === CHAT_MSG_KEY || k === CHAT_DEL_KEY || k === CHAT_READBY_KEY;
   }
   function isDataKey(k) {
     if (!k) return false;
@@ -2022,7 +2163,7 @@ body.cal-only .wrap { padding-top: 12px; }
   }
   function localHasAnyData() {
     if (localHasRealData()) return true;
-    return chatMessages.length > 0 || deletedChatIds.length > 0;
+    return chatMessages.length > 0 || deletedChatIds.length > 0 || Object.keys(chatReadBy).length > 0;
   }
   function applyRemoteState(state) {
     applyingRemote = true;
@@ -2650,6 +2791,7 @@ body.cal-only .wrap { padding-top: 12px; }
     dailyMemos = [];
     chatMessages = [];
     deletedChatIds = [];
+    chatReadBy = {};
     const tk = todayKey();
     const expiredDailyKeys = [];
     for (let i = 0; i < localStorage.length; i++) {
@@ -2680,6 +2822,9 @@ body.cal-only .wrap { padding-top: 12px; }
         if (localStorage.getItem(CHAT_MSG_KEY) !== normRaw) localStorage.setItem(CHAT_MSG_KEY, normRaw);
       } catch (e) {}
     } catch (e) { chatMessages = []; deletedChatIds = []; }
+    try {
+      chatReadBy = sanitizeChatReadBy(JSON.parse(localStorage.getItem(CHAT_READBY_KEY) || '{}'));
+    } catch (e) { chatReadBy = {}; }
     try { chatLastReadTs = Number(localStorage.getItem(CHAT_READ_KEY)) || 0; } catch (e) { chatLastReadTs = 0; }
     dailyMemos.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
     if (workers.length === 0 && shifts.length === 0) {
@@ -3745,6 +3890,7 @@ body.cal-only .wrap { padding-top: 12px; }
     const box = document.getElementById('chatSenderPills');
     const sel = document.getElementById('chatSenderAll');
     if (!box || !sel) return;
+    syncChatDefaultSender(now);
     const prevScroll = box.scrollLeft;
     box.innerHTML = '';
     const me = myChatSender();
@@ -3780,8 +3926,9 @@ body.cal-only .wrap { padding-top: 12px; }
       }
       b.appendChild(document.createTextNode(c.name));
       b.onclick = () => {
-        if (myChatSender() === c.name) return;
-        setChatSender(c.name);
+        /* 매장 기기에서는 자동 선택된 칩을 눌러도 '직접 고른 발신자'로 기록한다 */
+        if (myChatSender() === c.name && (isCalendarOnly() || chatSenderManualPick === c.name)) return;
+        setChatSender(c.name, true);
         confirmDeleteChatId = null;
         chatScrollToBottom = false;
         render();
@@ -3815,7 +3962,7 @@ body.cal-only .wrap { padding-top: 12px; }
     sel.onchange = () => {
       const picked = sel.value;
       if (!picked) return;
-      setChatSender(picked);
+      setChatSender(picked, true);
       confirmDeleteChatId = null;
       chatScrollToBottom = false;
       render();
@@ -3855,6 +4002,8 @@ body.cal-only .wrap { padding-top: 12px; }
           list.appendChild(sep);
         }
         const mine = m.sender === me;
+        /* 카톡식 읽음 1: 내 기기에서 보낸 메시지를 다른 기기가 아직 안 읽었을 때만 표시 */
+        const showUnreadOne = isMyDeviceChatMessage(m, me) && !isChatMessageReadByOtherDevice(m);
         const row = document.createElement('div');
         row.className = 'chat-row ' + (mine ? 'me' : 'other');
         const line = document.createElement('div');
@@ -3908,7 +4057,15 @@ body.cal-only .wrap { padding-top: 12px; }
             if (confirmDeleteChatId === m.id) { deleteChatMessage(m.id); return; }
             armChatDelete(m.id);
           };
-          line.append(del, time, bubble);
+          if (showUnreadOne) {
+            const unread = document.createElement('span');
+            unread.className = 'chat-unread';
+            unread.textContent = '1';
+            unread.setAttribute('aria-label', '안 읽음');
+            line.append(del, unread, time, bubble);
+          } else {
+            line.append(del, time, bubble);
+          }
           row.appendChild(line);
         } else {
           const col = document.createElement('div');
@@ -3917,6 +4074,13 @@ body.cal-only .wrap { padding-top: 12px; }
           sender.className = 'chat-sender';
           sender.textContent = m.sender || '알바생';
           line.append(bubble, time);
+          if (showUnreadOne) {
+            const unread = document.createElement('span');
+            unread.className = 'chat-unread';
+            unread.textContent = '1';
+            unread.setAttribute('aria-label', '안 읽음');
+            line.appendChild(unread);
+          }
           col.append(sender, line);
           row.appendChild(col);
         }
@@ -4023,6 +4187,7 @@ body.cal-only .wrap { padding-top: 12px; }
     } else if (!chatNoticeMsg || chatNoticeMsg === '보내는 중…' || chatNoticeMsg === '연결 확인 중…') {
       setChatNotice('보내지 못했어요 · 인터넷 연결을 확인해 주세요.', true);
     }
+    resetChatManualPickIfPending();
     updateChatBadge();
   }
 
@@ -4127,6 +4292,7 @@ body.cal-only .wrap { padding-top: 12px; }
       } else if (!chatNoticeMsg || chatNoticeMsg === '사진 압축·전송 중...' || chatNoticeMsg === '연결 확인 중…' || chatNoticeMsg === '사진을 보내지 못했어요 · 인터넷 연결을 확인해 주세요.') {
         setChatNotice('사진을 보내지 못했어요 · 인터넷 연결을 확인해 주세요.', true);
       }
+      resetChatManualPickIfPending();
       updateChatBadge();
     } finally {
       chatPhotoBusy = false;
@@ -4206,7 +4372,13 @@ body.cal-only .wrap { padding-top: 12px; }
   document.getElementById('tabSettings').onclick = () => { activeTab = 'settings'; render(); };
   document.getElementById('tabChat').onclick = () => { openChatTab(); };
   function openChatTab() {
+    const wasChat = activeTab === 'chat';
     activeTab = 'chat';
+    /* 매장 기기는 채팅 탭을 열 때 수동 선택을 풀고 현재 근무자로 기본 선택을 맞춘다(사장님 폰 달력 전용은 기존 저장값 유지) */
+    if (!isCalendarOnly() && !wasChat && !isChatComposing()) {
+      chatSenderManualPick = null;
+      chatManualResetPending = false;
+    }
     chatScrollToBottom = true;
     confirmDeleteChatId = null;
     markChatRead();
@@ -4276,9 +4448,15 @@ body.cal-only .wrap { padding-top: 12px; }
     window.addEventListener('resize', onViewportChange);
     window.addEventListener('orientationchange', () => setTimeout(onViewportChange, 300));
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') { updateChatNotifHint(); updateChatOverlayHint(); }
+      if (document.visibilityState === 'visible') {
+        updateChatNotifHint(); updateChatOverlayHint();
+        if (activeTab === 'chat') { markChatRead(); updateChatBadge(); }
+      }
     });
-    window.addEventListener('focus', () => { updateChatNotifHint(); updateChatOverlayHint(); });
+    window.addEventListener('focus', () => {
+      updateChatNotifHint(); updateChatOverlayHint();
+      if (activeTab === 'chat') { markChatRead(); updateChatBadge(); }
+    });
   }
   document.getElementById('chatRefreshBtn').onclick = () => { refreshChatNow(); };
   document.getElementById('chatPhotoBtn').onclick = () => {
