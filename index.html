@@ -1495,11 +1495,11 @@ body.cal-only .wrap { padding-top: 12px; }
       </div>
       <div class="switch-row">
         <div>
-          <div class="sw-label">자동 동기화 (4초마다 새 기록 확인)</div>
-          <div class="sw-desc">끄면 [지금 동기화]를 누를 때만 주고받아요</div>
+          <div class="sw-label">실시간 자동 동기화 (4초마다 새 기록 확인)</div>
+          <div class="sw-desc">기본 켜짐 · 끄면 [지금 동기화]를 누를 때만 주고받아요</div>
         </div>
         <label class="switch">
-          <input type="checkbox" id="autoSyncToggle" aria-label="자동 동기화 (4초마다 새 기록 확인)">
+          <input type="checkbox" id="autoSyncToggle" aria-label="실시간 자동 동기화 (4초마다 새 기록 확인)">
           <span class="slider"></span>
         </label>
       </div>
@@ -1957,7 +1957,9 @@ body.cal-only .wrap { padding-top: 12px; }
       initialResolved = false;
     }
     if (obj.viewMode === 'calendar' || obj.viewMode === 'full') syncCfg.viewMode = obj.viewMode;
-    if (obj.autoSync === true || obj.autoSync === false) syncCfg.autoSync = obj.autoSync;
+    /* 기본은 실시간 자동 동기화. #setup 링크는 autoSync:false로 수동 모드를 강제하지 않는다
+       (수동으로 쓰려면 설정 탭에서 직접 끈다 — 토글 값은 그대로 유지된다). */
+    syncCfg.autoSync = true;
     persistSyncCfg();
     return true;
   }
@@ -2436,6 +2438,7 @@ body.cal-only .wrap { padding-top: 12px; }
       const roomKey = document.getElementById('cfgRoomKey').value.trim();
       if (!/^https:\/\//.test(dbUrl)) { setSyncNote('DB 주소는 https:// 로 시작해야 해요.'); return; }
       if (!roomKey) { setSyncNote('방 코드를 입력해 주세요.'); return; }
+      const wasConfigured = isSyncConfigured();
       const changed = (dbUrl !== syncCfg.dbUrl || roomKey !== syncCfg.roomKey);
       if (changed) {
         syncCfg.dbUrl = dbUrl;
@@ -2444,6 +2447,8 @@ body.cal-only .wrap { padding-top: 12px; }
         conflictPending = null;
         dirtyLocal = false;
       }
+      /* 새로 연결하거나 다른 방으로 바꿔 저장할 때는 기본이 실시간 자동 동기화 */
+      if (changed || !wasConfigured) syncCfg.autoSync = true;
       persistSyncCfg();
       document.getElementById('cfgDbUrl').blur();
       document.getElementById('cfgRoomKey').blur();
