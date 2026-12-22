@@ -958,6 +958,17 @@ header {
 }
 .switch-row .sw-label { font-size: 14px; font-weight: 700; }
 .switch-row .sw-desc { margin-top: 2px; font-size: 12px; color: var(--quiet); }
+.sw-tag {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--key);
+  color: var(--on-key);
+  font-size: 10px;
+  font-weight: 700;
+  vertical-align: 1px;
+}
 .switch {
   position: relative;
   display: inline-block;
@@ -1165,6 +1176,22 @@ body.cal-only .wrap { padding-top: 12px; }
 }
 .chat-sender-pill.active { background: var(--key); color: var(--on-key); }
 .chat-sender-pill:active { transform: scale(.96); }
+.chat-sender-pill.pinned { cursor: default; }
+.chat-sender-pill.pinned:active { transform: none; }
+.chat-sender-pin {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--quiet);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10px; }
 .chat-sender-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); flex-shrink: 0; }
 .chat-sender-all {
   appearance: none;
@@ -1531,6 +1558,16 @@ body.cal-only .wrap { padding-top: 12px; }
           <span class="slider"></span>
         </label>
       </div>
+      <div class="switch-row" id="chatSenderPinRow">
+        <div>
+          <div class="sw-label">채팅 보내는 사람 <span class="sw-tag">이 기기 전용</span></div>
+          <div class="sw-desc" id="chatSenderPinDesc">자동 (매장: 현재 근무자)</div>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="chatSenderPinToggle" aria-label="채팅 보내는 사람 제과장님 고정">
+          <span class="slider"></span>
+        </label>
+      </div>
       <div class="sync-info" id="syncInfo">연결되지 않음</div>
       <div class="sync-note" id="syncNote"></div>
       <div class="sync-info" style="margin-top:8px;color:var(--faint)">DB 주소와 방 코드는 이 기기에만 저장되며 공개 페이지에는 올라가지 않아요.</div>
@@ -1549,6 +1586,7 @@ body.cal-only .wrap { padding-top: 12px; }
         <div class="chat-sender-wrap">
           <span class="chat-sender-lbl">보내는 사람</span>
           <div class="chat-senders" id="chatSenderPills"></div>
+          <span class="chat-sender-pin" id="chatSenderPinBadge" style="display:none">고정</span>
           <select class="chat-sender-all" id="chatSenderAll" aria-label="전체 알바 선택"></select>
         </div>
         <div class="chat-sync-row">
@@ -1666,7 +1704,10 @@ body.cal-only .wrap { padding-top: 12px; }
   const SYNC_DEBOUNCE_MS = 600;
   const DATA_PREFIXES = [WORKER_PREFIX, SHIFT_PREFIX, MEMO_PREFIX, DAILY_PREFIX];
   const SYNC_LABELS = { off: '⚪ 미연결', idle: '🟡 대기', live: '🟢 실시간', offline: '🔴 오프라인', manual: '✋ 수동' };
-  let syncCfg = { dbUrl: '', roomKey: '', viewMode: 'full', lastSyncedAt: 0, deviceId: '', autoSync: true };
+  /* chatSenderPin: 채팅 보내는 사람 고정(이 기기 전용 · localStorage만, Firebase 미동기화)
+     '' = 자동 / '제과장님' = 고정 / null = 아직 설정 안 함(기기 기본값을 따름)
+     calendarSeen: 이 기기가 한 번이라도 달력 전용(calendar) 모드로 열렸는지 — true면 기본 발신자를 제과장님 고정으로 본다 */
+  let syncCfg = { dbUrl: '', roomKey: '', viewMode: 'full', lastSyncedAt: 0, deviceId: '', autoSync: true, chatSenderPin: null, calendarSeen: false };
   let syncStatus = 'off';
   let uploading = false;
   let pollBusy = false;
@@ -1897,26 +1938,39 @@ body.cal-only .wrap { padding-top: 12px; }
     const active = activeChatEntries(now);
     return active.length ? active[0].name : CHAT_OWNER_LABEL;
   }
+  /* 달력 전용(calendar)으로 열었거나 한 번이라도 연 기기인지 (전체 보기로 임시 전환해도 유지) */
+  function isCalendarBasedDevice() {
+    return syncCfg.viewMode === 'calendar' || syncCfg.calendarSeen === true;
+  }
+  /* 채팅 보내는 사람 고정 여부(이 기기 전용 · localStorage만, Firebase 동기화 안 함)
+     chatSenderPin === '제과장님' → 고정, '' → 자동, null(미설정) → 기기 기본값(달력 기반 기기는 고정, 매장 기기는 자동) */
+  function isChatSenderPinned() {
+    if (syncCfg.chatSenderPin === CHAT_OWNER_LABEL) return true;
+    if (syncCfg.chatSenderPin === '') return false;
+    return isCalendarBasedDevice();
+  }
+  function setChatSenderPin(pin) {
+    syncCfg.chatSenderPin = (pin === CHAT_OWNER_LABEL) ? CHAT_OWNER_LABEL : '';
+    chatManualResetPending = false;
+    if (syncCfg.chatSenderPin === CHAT_OWNER_LABEL) chatSenderManualPick = null;
+    persistSyncCfg();
+  }
   /* 기본 발신자
-     - 사장님 폰(달력 전용): 기존 그대로 저장된 값(기본 제과장님)
-     - 매장 기기: 현재 근무 중인 알바생(가장 최근 출근자)이 기본, 아무도 없으면 제과장님.
+     - 제과장님 고정(사장님 폰 달력 기반 기기 기본, 또는 설정에서 고정 켠 기기): 항상 제과장님
+     - 자동(매장 기기): 현재 근무 중인 알바생(가장 최근 출근자)이 기본, 아무도 없으면 제과장님.
        이번 세션에 직접 고른 사람이 있으면 근무자 변화 전까지 그 사람을 유지한다 */
   function myChatSender(now) {
-    if (isCalendarOnly()) {
-      const saved = normalizeChatSender(getSavedChatSender());
-      if (!saved) return CHAT_OWNER_LABEL;
-      if (saved === CHAT_OWNER_LABEL) return saved;
-      if (chatWorkerNames().indexOf(saved) !== -1) return saved;
-      return CHAT_OWNER_LABEL;
-    }
+    if (isChatSenderPinned()) return CHAT_OWNER_LABEL;
     if (chatSenderManualPick && isValidChatSenderName(chatSenderManualPick)) return chatSenderManualPick;
     return autoChatSenderName(now);
   }
   function setChatSender(name, byUser) {
     if (!name) return;
+    /* 고정 상태에서는 발신자를 바꿀 수 없다 */
+    if (isChatSenderPinned()) return;
     try { localStorage.setItem(CHAT_SENDER_KEY, name); } catch (e) {}
-    /* 매장 기기에서 사용자가 직접 고른 경우: 이번 세션의 수동 선택으로 기록(근무자 변화·채팅 탭 재진입 때 풀리고, 입력 중 바뀐 경우엔 전송 후 풀림) */
-    if (!isCalendarOnly() && byUser) {
+    /* 자동 모드에서 사용자가 직접 고른 경우: 이번 세션의 수동 선택으로 기록(근무자 변화·채팅 탭 재진입 때 풀리고, 입력 중 바뀐 경우엔 전송 후 풀림) */
+    if (byUser) {
       chatSenderManualPick = name;
       chatManualResetPending = false;
     }
@@ -1935,13 +1989,13 @@ body.cal-only .wrap { padding-top: 12px; }
     if (chatLastActiveSig === null) { chatLastActiveSig = sig; return; }
     if (sig === chatLastActiveSig) return;
     chatLastActiveSig = sig;
-    if (isCalendarOnly() || !chatSenderManualPick) return;
+    if (isChatSenderPinned() || !chatSenderManualPick) return;
     if (isChatComposing()) { chatManualResetPending = true; return; }
     chatSenderManualPick = null;
     chatManualResetPending = false;
   }
   function resetChatManualPickIfPending() {
-    if (isCalendarOnly() || !chatManualResetPending) return;
+    if (isChatSenderPinned() || !chatManualResetPending) return;
     chatManualResetPending = false;
     chatSenderManualPick = null;
     render();
@@ -2090,9 +2144,12 @@ body.cal-only .wrap { padding-top: 12px; }
           syncCfg.lastSyncedAt = Number(o.lastSyncedAt) || 0;
           syncCfg.deviceId = typeof o.deviceId === 'string' ? o.deviceId : '';
           syncCfg.autoSync = o.autoSync !== false;
+          syncCfg.chatSenderPin = (o.chatSenderPin === CHAT_OWNER_LABEL || o.chatSenderPin === '') ? o.chatSenderPin : null;
+          syncCfg.calendarSeen = !!o.calendarSeen;
         }
       }
     } catch (e) {}
+    if (syncCfg.viewMode === 'calendar') syncCfg.calendarSeen = true;
     if (!syncCfg.deviceId) {
       syncCfg.deviceId = 'dev_' + uid() + Math.random().toString(36).slice(2, 6);
       persistSyncCfg();
@@ -2125,6 +2182,7 @@ body.cal-only .wrap { padding-top: 12px; }
       initialResolved = false;
     }
     if (obj.viewMode === 'calendar' || obj.viewMode === 'full') syncCfg.viewMode = obj.viewMode;
+    if (syncCfg.viewMode === 'calendar') syncCfg.calendarSeen = true;
     /* 기본은 실시간 자동 동기화. #setup 링크는 autoSync:false로 수동 모드를 강제하지 않는다
        (수동으로 쓰려면 설정 탭에서 직접 끈다 — 토글 값은 그대로 유지된다). */
     syncCfg.autoSync = true;
@@ -2244,6 +2302,13 @@ body.cal-only .wrap { padding-top: 12px; }
     if (calToggle) calToggle.checked = isCalendarOnly();
     const autoToggle = document.getElementById('autoSyncToggle');
     if (autoToggle) autoToggle.checked = syncCfg.autoSync !== false;
+    const pinToggle = document.getElementById('chatSenderPinToggle');
+    const pinnedNow = isChatSenderPinned();
+    if (pinToggle) pinToggle.checked = pinnedNow;
+    const pinDesc = document.getElementById('chatSenderPinDesc');
+    if (pinDesc) pinDesc.textContent = pinnedNow
+      ? '제과장님 고정 — 채팅 보내는 사람이 제과장님으로 고정돼요'
+      : '자동 (매장: 현재 근무자) — 근무 중인 알바생이 기본으로 선택돼요';
     updateChatSyncUI();
   }
   function fillSettingsInputs() {
@@ -2731,8 +2796,14 @@ body.cal-only .wrap { padding-top: 12px; }
     };
     document.getElementById('calendarModeToggle').onchange = (e) => {
       syncCfg.viewMode = e.target.checked ? 'calendar' : 'full';
+      if (syncCfg.viewMode === 'calendar') syncCfg.calendarSeen = true;
       persistSyncCfg();
       if (isCalendarOnly() && activeTab !== 'chat') activeTab = 'attend';
+      render();
+    };
+    const chatPinToggle = document.getElementById('chatSenderPinToggle');
+    if (chatPinToggle) chatPinToggle.onchange = (e) => {
+      setChatSenderPin(e.target.checked ? CHAT_OWNER_LABEL : '');
       render();
     };
     document.getElementById('toggleViewBtn').onclick = () => {
@@ -3889,10 +3960,28 @@ body.cal-only .wrap { padding-top: 12px; }
   function renderChatSenders(now) {
     const box = document.getElementById('chatSenderPills');
     const sel = document.getElementById('chatSenderAll');
+    const pinBadge = document.getElementById('chatSenderPinBadge');
     if (!box || !sel) return;
     syncChatDefaultSender(now);
+    const pinned = isChatSenderPinned();
     const prevScroll = box.scrollLeft;
     box.innerHTML = '';
+    if (pinned) {
+      /* 제과장님 고정: 다른 알바 칩·전체 알바 드롭다운을 숨기고 [제과장님] 고정만 표시 */
+      sel.style.display = 'none';
+      if (pinBadge) pinBadge.style.display = '';
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'chat-sender-pill active pinned';
+      b.textContent = CHAT_OWNER_LABEL;
+      b.setAttribute('aria-pressed', 'true');
+      b.setAttribute('aria-disabled', 'true');
+      b.title = '보내는 사람 ' + CHAT_OWNER_LABEL + ' 고정';
+      box.appendChild(b);
+      return;
+    }
+    sel.style.display = '';
+    if (pinBadge) pinBadge.style.display = 'none';
     const me = myChatSender();
     const active = activeChatWorkers(now);
     const chips = [];
@@ -3900,15 +3989,9 @@ body.cal-only .wrap { padding-top: 12px; }
       if (!name || chips.some(c => c.name === name)) return;
       chips.push({ name: name, active: !!isActive });
     };
-    if (isCalendarOnly()) {
-      /* 사장님 폰(달력 전용): 제과장님 기본, 현재 근무 중 알바생 */
-      pushChip(CHAT_OWNER_LABEL, false);
-      active.forEach(n => pushChip(n, true));
-    } else {
-      /* 매장 태블릿: 현재 근무 중 알바생(초록 점) 먼저, 아무도 없으면 제과장님이 먼저 */
-      active.forEach(n => pushChip(n, true));
-      pushChip(CHAT_OWNER_LABEL, false);
-    }
+    /* 매장 태블릿(자동): 현재 근무 중 알바생(초록 점) 먼저, 아무도 없으면 제과장님이 먼저 */
+    active.forEach(n => pushChip(n, true));
+    pushChip(CHAT_OWNER_LABEL, false);
     /* 전체 목록에서 고른 알바생 등 발신자가 위 칩에 없으면 따로 보여준다 */
     if (!chips.some(c => c.name === me)) pushChip(me, active.indexOf(me) !== -1);
 
@@ -3926,8 +4009,8 @@ body.cal-only .wrap { padding-top: 12px; }
       }
       b.appendChild(document.createTextNode(c.name));
       b.onclick = () => {
-        /* 매장 기기에서는 자동 선택된 칩을 눌러도 '직접 고른 발신자'로 기록한다 */
-        if (myChatSender() === c.name && (isCalendarOnly() || chatSenderManualPick === c.name)) return;
+        /* 자동 모드에서 이미 선택된 칩을 누르면 수동 선택으로 바꿔 둘 필요가 없다 */
+        if (myChatSender() === c.name && chatSenderManualPick === c.name) return;
         setChatSender(c.name, true);
         confirmDeleteChatId = null;
         chatScrollToBottom = false;
@@ -4374,8 +4457,8 @@ body.cal-only .wrap { padding-top: 12px; }
   function openChatTab() {
     const wasChat = activeTab === 'chat';
     activeTab = 'chat';
-    /* 매장 기기는 채팅 탭을 열 때 수동 선택을 풀고 현재 근무자로 기본 선택을 맞춘다(사장님 폰 달력 전용은 기존 저장값 유지) */
-    if (!isCalendarOnly() && !wasChat && !isChatComposing()) {
+    /* 자동(매장 기기)은 채팅 탭을 열 때 수동 선택을 풀고 현재 근무자로 기본 선택을 맞춘다(제과장님 고정 기기는 항상 고정) */
+    if (!isChatSenderPinned() && !wasChat && !isChatComposing()) {
       chatSenderManualPick = null;
       chatManualResetPending = false;
     }
