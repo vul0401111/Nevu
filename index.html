@@ -840,7 +840,7 @@ header {
 .empty { text-align: center; padding: 20px 8px; color: var(--quiet); font-size: 14px; }
 .worker-manage { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
 
-/* 실시간 공유 · 달력 전용 모드 */
+/* 실시간 공유 */
 .sync-bar {
   display: flex;
   align-items: center;
@@ -1059,42 +1059,6 @@ header {
   flex-shrink: 0;
 }
 
-.day-pay {
-  margin-top: 12px;
-  background: var(--fill);
-  border-radius: 14px;
-  padding: 12px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-}
-.dp-head { font-size: 12px; font-weight: 700; color: var(--quiet); }
-.dp-row { display: flex; align-items: center; gap: 10px; }
-.dp-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.dp-name { font-size: 14px; font-weight: 700; }
-.dp-sub { font-size: 11px; color: var(--quiet); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.dp-hrs { font-size: 12px; font-weight: 600; color: var(--quiet); white-space: nowrap; }
-.dp-money { font-size: 14px; font-weight: 800; white-space: nowrap; }
-.dp-total {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  border-top: 1px solid rgb(128 128 128 / .2);
-  padding-top: 8px;
-  font-size: 13px;
-  font-weight: 700;
-}
-.dp-total span:last-child { font-size: 17px; font-weight: 800; }
-
-/* 달력 전용 모드: 사장님 폰에서도 채팅 탭은 보이게 둔다 */
-body.cal-only #tabPay,
-body.cal-only #tabSettings { display: none; }
-body.cal-only #punchCard,
-body.cal-only #dailyCard,
-body.cal-only #memoCard { display: none !important; }
-body.cal-only #payView,
-body.cal-only #settingsView { display: none !important; }
-body.cal-only .wrap { padding-top: 12px; }
 .top-tab { padding: 0 2px; font-size: 12px; white-space: nowrap; letter-spacing: -0.03em; }
 @media (max-width: 350px) {
   .top-tab { font-size: 11px; }
@@ -1419,7 +1383,6 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
   <div class="sync-bar" id="syncBar">
     <span class="sync-badge off" id="syncBadge">⚪ 미연결</span>
     <span class="sync-sub" id="syncSub"></span>
-    <button type="button" class="sub-btn" id="toggleViewBtn" style="display:none">전체 보기</button>
   </div>
   <header>
     <div class="title-col">
@@ -1471,7 +1434,6 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
     <div class="day-head" id="dayHead"></div>
     <div class="manual-box" id="manualBox" style="display:none"></div>
     <div class="log-list" id="logList"></div>
-    <div class="day-pay" id="dayPayBox" style="display:none"></div>
   </section>
 
   <section class="card" id="dailyCard">
@@ -1545,16 +1507,6 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
         </div>
         <label class="switch">
           <input type="checkbox" id="autoSyncToggle" aria-label="실시간 자동 동기화 (4초마다 새 기록 확인)">
-          <span class="slider"></span>
-        </label>
-      </div>
-      <div class="switch-row">
-        <div>
-          <div class="sw-label">달력 전용 모드</div>
-          <div class="sw-desc">사장님용 — 달력과 날짜별 정산만 보여요</div>
-        </div>
-        <label class="switch">
-          <input type="checkbox" id="calendarModeToggle" aria-label="달력 전용 모드">
           <span class="slider"></span>
         </label>
       </div>
@@ -1705,9 +1657,9 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
   const DATA_PREFIXES = [WORKER_PREFIX, SHIFT_PREFIX, MEMO_PREFIX, DAILY_PREFIX];
   const SYNC_LABELS = { off: '⚪ 미연결', idle: '🟡 대기', live: '🟢 실시간', offline: '🔴 오프라인', manual: '✋ 수동' };
   /* chatSenderPin: 채팅 보내는 사람 고정(이 기기 전용 · localStorage만, Firebase 미동기화)
-     '' = 자동 / '제과장님' = 고정 / null = 아직 설정 안 함(기기 기본값을 따름)
-     calendarSeen: 이 기기가 한 번이라도 달력 전용(calendar) 모드로 열렸는지 — true면 기본 발신자를 제과장님 고정으로 본다 */
-  let syncCfg = { dbUrl: '', roomKey: '', viewMode: 'full', lastSyncedAt: 0, deviceId: '', autoSync: true, chatSenderPin: null, calendarSeen: false };
+     '' = 자동 / '제과장님' = 고정 / null = 아직 설정 안 함(자동)
+     2026-12-23 달력 전용 모드(viewMode·calendarSeen) 제거 — 모든 기기가 같은 4탭을 쓴다 */
+  let syncCfg = { dbUrl: '', roomKey: '', lastSyncedAt: 0, deviceId: '', autoSync: true, chatSenderPin: null };
   let syncStatus = 'off';
   let uploading = false;
   let pollBusy = false;
@@ -1938,16 +1890,10 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
     const active = activeChatEntries(now);
     return active.length ? active[0].name : CHAT_OWNER_LABEL;
   }
-  /* 달력 전용(calendar)으로 열었거나 한 번이라도 연 기기인지 (전체 보기로 임시 전환해도 유지) */
-  function isCalendarBasedDevice() {
-    return syncCfg.viewMode === 'calendar' || syncCfg.calendarSeen === true;
-  }
   /* 채팅 보내는 사람 고정 여부(이 기기 전용 · localStorage만, Firebase 동기화 안 함)
-     chatSenderPin === '제과장님' → 고정, '' → 자동, null(미설정) → 기기 기본값(달력 기반 기기는 고정, 매장 기기는 자동) */
+     chatSenderPin === '제과장님' → 고정, '' 또는 null(미설정) → 자동(매장: 현재 근무자) */
   function isChatSenderPinned() {
-    if (syncCfg.chatSenderPin === CHAT_OWNER_LABEL) return true;
-    if (syncCfg.chatSenderPin === '') return false;
-    return isCalendarBasedDevice();
+    return syncCfg.chatSenderPin === CHAT_OWNER_LABEL;
   }
   function setChatSenderPin(pin) {
     syncCfg.chatSenderPin = (pin === CHAT_OWNER_LABEL) ? CHAT_OWNER_LABEL : '';
@@ -1956,7 +1902,7 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
     persistSyncCfg();
   }
   /* 기본 발신자
-     - 제과장님 고정(사장님 폰 달력 기반 기기 기본, 또는 설정에서 고정 켠 기기): 항상 제과장님
+     - 제과장님 고정(설정에서 [제과장님 고정]을 켠 기기): 항상 제과장님
      - 자동(매장 기기): 현재 근무 중인 알바생(가장 최근 출근자)이 기본, 아무도 없으면 제과장님.
        이번 세션에 직접 고른 사람이 있으면 근무자 변화 전까지 그 사람을 유지한다 */
   function myChatSender(now) {
@@ -2123,9 +2069,6 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
   function isSyncConfigured() {
     return !!(syncCfg.dbUrl && /^https:\/\//.test(syncCfg.dbUrl) && syncCfg.roomKey);
   }
-  function isCalendarOnly() {
-    return syncCfg.viewMode === 'calendar';
-  }
   function syncBaseUrl() {
     return syncCfg.dbUrl + '/stores/' + encodeURIComponent(syncCfg.roomKey);
   }
@@ -2133,6 +2076,7 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
     try { localStorage.setItem(SYNC_CFG_KEY, JSON.stringify(syncCfg)); } catch (e) {}
   }
   function loadSyncCfg() {
+    let cfgChanged = false;
     try {
       const raw = localStorage.getItem(SYNC_CFG_KEY);
       if (raw) {
@@ -2140,20 +2084,27 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
         if (o && typeof o === 'object') {
           syncCfg.dbUrl = typeof o.dbUrl === 'string' ? normalizeDbUrl(o.dbUrl) : '';
           syncCfg.roomKey = typeof o.roomKey === 'string' ? o.roomKey.trim() : '';
-          syncCfg.viewMode = o.viewMode === 'calendar' ? 'calendar' : 'full';
           syncCfg.lastSyncedAt = Number(o.lastSyncedAt) || 0;
           syncCfg.deviceId = typeof o.deviceId === 'string' ? o.deviceId : '';
           syncCfg.autoSync = o.autoSync !== false;
-          syncCfg.chatSenderPin = (o.chatSenderPin === CHAT_OWNER_LABEL || o.chatSenderPin === '') ? o.chatSenderPin : null;
-          syncCfg.calendarSeen = !!o.calendarSeen;
+          let pin = (o.chatSenderPin === CHAT_OWNER_LABEL || o.chatSenderPin === '') ? o.chatSenderPin : null;
+          if (o.chatSenderPin === true) pin = CHAT_OWNER_LABEL;
+          else if (o.chatSenderPin === false) pin = '';
+          /* 예전에 달력 전용(viewMode: 'calendar' 또는 calendarSeen: true)으로 쓰던 기기는
+             chatSenderPin이 아직 없을 때 한 번만 '제과장님 고정'으로 옮긴다.
+             viewMode·calendarSeen은 더 이상 쓰지 않고 저장소에서도 지운다. */
+          const legacyCalendar = o.viewMode === 'calendar' || o.calendarSeen === true;
+          if (pin === null && legacyCalendar) pin = CHAT_OWNER_LABEL;
+          syncCfg.chatSenderPin = pin;
+          if ('viewMode' in o || 'calendarSeen' in o || syncCfg.chatSenderPin !== o.chatSenderPin) cfgChanged = true;
         }
       }
     } catch (e) {}
-    if (syncCfg.viewMode === 'calendar') syncCfg.calendarSeen = true;
     if (!syncCfg.deviceId) {
       syncCfg.deviceId = 'dev_' + uid() + Math.random().toString(36).slice(2, 6);
-      persistSyncCfg();
+      cfgChanged = true;
     }
+    if (cfgChanged) persistSyncCfg();
   }
   function decodeBase64Url(str) {
     const b64 = String(str || '').replace(/-/g, '+').replace(/_/g, '/');
@@ -2181,9 +2132,8 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
       dirtyLocal = false;
       initialResolved = false;
     }
-    if (obj.viewMode === 'calendar' || obj.viewMode === 'full') syncCfg.viewMode = obj.viewMode;
-    if (syncCfg.viewMode === 'calendar') syncCfg.calendarSeen = true;
-    /* 기본은 실시간 자동 동기화. #setup 링크는 autoSync:false로 수동 모드를 강제하지 않는다
+    /* 예전 링크에 들어 있던 viewMode(달력 전용 등)는 무시한다 — 모든 기기가 항상 4탭이다.
+       기본은 실시간 자동 동기화. #setup 링크는 autoSync:false로 수동 모드를 강제하지 않는다
        (수동으로 쓰려면 설정 탭에서 직접 끈다 — 토글 값은 그대로 유지된다). */
     syncCfg.autoSync = true;
     persistSyncCfg();
@@ -2296,10 +2246,6 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
     if (note) note.textContent = syncNote;
     const banner = document.getElementById('conflictBanner');
     if (banner) banner.style.display = conflictPending ? '' : 'none';
-    const toggleBtn = document.getElementById('toggleViewBtn');
-    if (toggleBtn) toggleBtn.style.display = isCalendarOnly() ? '' : 'none';
-    const calToggle = document.getElementById('calendarModeToggle');
-    if (calToggle) calToggle.checked = isCalendarOnly();
     const autoToggle = document.getElementById('autoSyncToggle');
     if (autoToggle) autoToggle.checked = syncCfg.autoSync !== false;
     const pinToggle = document.getElementById('chatSenderPinToggle');
@@ -2608,65 +2554,6 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
     confirmCloudTimer = setTimeout(reset, 4000);
     return false;
   }
-  function renderDayPay(dayFiltered, now) {
-    const box = document.getElementById('dayPayBox');
-    if (!box) return;
-    if (!isCalendarOnly() || !selectedDay || dayFiltered.length === 0) {
-      box.style.display = 'none';
-      box.innerHTML = '';
-      return;
-    }
-    box.style.display = 'flex';
-    box.innerHTML = '';
-    const head = document.createElement('div');
-    head.className = 'dp-head';
-    head.textContent = (viewMonth + 1) + '월 ' + selectedDay + '일 정산 (3.3% 공제) · 세전 금액 기준';
-    box.appendChild(head);
-    const byWorker = {};
-    dayFiltered.forEach(s => {
-      const ms = Math.max(0, (s.end || now) - s.start);
-      if (!byWorker[s.workerId]) byWorker[s.workerId] = { ms: 0, count: 0 };
-      byWorker[s.workerId].ms += ms;
-      byWorker[s.workerId].count++;
-    });
-    let totalNet = 0;
-    workers.forEach(w => {
-      const b = byWorker[w.id];
-      if (!b) return;
-      const wage = Number(w.wage) || 10320;
-      const gross = Math.round((b.ms / 3600000) * wage);
-      const tax = Math.floor((gross * 0.033) / 10) * 10;
-      const net = gross - tax;
-      totalNet += net;
-      const row = document.createElement('div');
-      row.className = 'dp-row';
-      const main = document.createElement('div');
-      main.className = 'dp-main';
-      const nameEl = document.createElement('span');
-      nameEl.className = 'dp-name';
-      nameEl.textContent = w.name;
-      const subEl = document.createElement('span');
-      subEl.className = 'dp-sub';
-      subEl.textContent = '세전 ' + gross.toLocaleString() + '원 · 세금 ' + tax.toLocaleString() + '원';
-      main.append(nameEl, subEl);
-      const hrs = document.createElement('span');
-      hrs.className = 'dp-hrs';
-      hrs.textContent = formatDuration(b.ms);
-      const money = document.createElement('span');
-      money.className = 'dp-money';
-      money.textContent = net.toLocaleString() + '원';
-      row.append(main, hrs, money);
-      box.appendChild(row);
-    });
-    const total = document.createElement('div');
-    total.className = 'dp-total';
-    const tl = document.createElement('span');
-    tl.textContent = '실지급 합계';
-    const tv = document.createElement('span');
-    tv.textContent = totalNet.toLocaleString() + '원';
-    total.append(tl, tv);
-    box.appendChild(total);
-  }
   function initSyncEvents() {
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible' && syncCfg.autoSync) pollRemote(true);
@@ -2794,21 +2681,9 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
       if (!isSyncConfigured()) { setSyncNote('먼저 DB 주소와 방 코드를 연결해 주세요.'); return; }
       if (armCloudAction('download', downloadBtn)) downloadFromCloud();
     };
-    document.getElementById('calendarModeToggle').onchange = (e) => {
-      syncCfg.viewMode = e.target.checked ? 'calendar' : 'full';
-      if (syncCfg.viewMode === 'calendar') syncCfg.calendarSeen = true;
-      persistSyncCfg();
-      if (isCalendarOnly() && activeTab !== 'chat') activeTab = 'attend';
-      render();
-    };
     const chatPinToggle = document.getElementById('chatSenderPinToggle');
     if (chatPinToggle) chatPinToggle.onchange = (e) => {
       setChatSenderPin(e.target.checked ? CHAT_OWNER_LABEL : '');
-      render();
-    };
-    document.getElementById('toggleViewBtn').onclick = () => {
-      syncCfg.viewMode = 'full';
-      persistSyncCfg();
       render();
     };
     document.getElementById('cbUploadBtn').onclick = async () => {
@@ -3030,9 +2905,6 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
 
   function render() {
     pendingSafeRender = false;
-    const calOnly = isCalendarOnly();
-    document.body.classList.toggle('cal-only', calOnly);
-    if (calOnly && activeTab !== 'attend' && activeTab !== 'chat') activeTab = 'attend';
     if (!selectedDay) {
       const tNow = new Date();
       selectedDay = (tNow.getFullYear() === viewYear && tNow.getMonth() === viewMonth) ? tNow.getDate() : 1;
@@ -3224,7 +3096,7 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
     document.getElementById('monthTotalText').textContent =
       (viewMonth + 1) + '월 총 ' + formatDuration(monthTotalMs);
     const monthPayLink = document.getElementById('monthPayLink');
-    monthPayLink.style.display = calOnly ? 'none' : '';
+    monthPayLink.style.display = '';
     monthPayLink.onclick = () => { activeTab = 'pay'; render(); window.scrollTo(0, 0); };
 
     dayHead.innerHTML = '';
@@ -3577,8 +3449,8 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
       document.documentElement.style.removeProperty('--vv-h');
       document.documentElement.style.removeProperty('--chat-h');
     }
-    document.getElementById('payView').style.display = (!calOnly && activeTab === 'pay') ? 'flex' : 'none';
-    document.getElementById('settingsView').style.display = (!calOnly && activeTab === 'settings') ? 'flex' : 'none';
+    document.getElementById('payView').style.display = (activeTab === 'pay') ? 'flex' : 'none';
+    document.getElementById('settingsView').style.display = (activeTab === 'settings') ? 'flex' : 'none';
     fillSettingsInputs();
     setupAppUpdate();
     if (activeTab === 'chat') markChatRead();
@@ -3589,7 +3461,6 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
     renderPay(now);
     renderMemos();
     renderDailyMemos();
-    renderDayPay(dayFiltered, now);
     logList.innerHTML = '';
     if (dayFiltered.length === 0) {
       logList.innerHTML = '<div class="empty">선택한 날 기록 없음</div>';
