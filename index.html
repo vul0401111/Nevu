@@ -1334,6 +1334,51 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
   opacity: .72;
   letter-spacing: -0.02em;
 }
+/* 일반 파일 말풍선 (📎 파일명 · 용량 · 저장 버튼) */
+.chat-bubble.has-file { padding: 8px 10px; }
+.chat-bubble .chat-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  white-space: normal;
+}
+.chat-file-icon { font-size: 20px; line-height: 1; flex-shrink: 0; }
+.chat-file-info { min-width: 0; flex: 1 1 auto; }
+.chat-file-name {
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 168px;
+}
+.chat-file-meta {
+  font-size: 11px;
+  line-height: 1.3;
+  opacity: .74;
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 168px;
+}
+.chat-file-save {
+  appearance: none;
+  border: none;
+  background: rgb(128 128 128 / .24);
+  color: inherit;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  font-family: inherit;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+.chat-file-save:active { transform: scale(.96); }
 /* 전체화면 사진 크게 보기 */
 .chat-lightbox {
   position: fixed;
@@ -1558,7 +1603,7 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
       <div class="chat-msg-list" id="chatMsgList" aria-live="polite"></div>
       <div class="chat-composer">
         <button type="button" class="chat-photo-btn" id="chatPhotoBtn" aria-label="카메라 · 사진 · 파일 첨부" title="카메라 · 사진 · 파일 첨부">📷</button>
-        <input type="file" id="chatPhotoInput" accept="image/*" style="display:none">
+        <input type="file" id="chatPhotoInput" accept="*/*" style="display:none">
         <textarea id="chatInput" rows="1" placeholder="메시지 입력..." maxlength="500" aria-label="메시지 입력"></textarea>
         <button type="button" id="chatSendBtn">전송</button>
       </div>
@@ -1598,6 +1643,14 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
   /* 렌더링·동기화 시 사진 data URL 검증(XSS 방지): jpeg/png/webp base64만 허용 */
   const CHAT_IMAGE_DATA_RE = /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
   const CHAT_IMAGE_DATA_MAX = 400000;
+  /* 일반 파일(.mdr/.macro/.txt/.json/.pdf/.zip 등): 최신 20개·전체 4,000,000자까지만 싣고, 넘으면 오래된 것을 '만료된 파일'로 바꾼다 */
+  const CHAT_MAX_FILES = 20;
+  const CHAT_FILE_MAX_BYTES = 2 * 1024 * 1024;
+  const CHAT_FILE_DATA_MAX = 2800000;
+  const CHAT_FILE_TOTAL_MAX = 4000000;
+  /* 렌더링·동기화 시 파일 data URL 검증(XSS 방지): MIME/base64만 허용 */
+  const CHAT_FILE_DATA_RE = /^data:[a-z0-9.+-]+\/[a-z0-9.+-]+(?:;[a-z0-9=.+-]+)*;base64,[A-Za-z0-9+/=]+$/i;
+  const CHAT_FILE_MIME_RE = /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i;
   /* 발신자 표시는 '제과장님' 하나로 통일한다 (사장님 = 제과장님). '사장님'은 예전 저장값·메시지 호환용으로만 읽는다 */
   const CHAT_OWNER_LABEL = '제과장님';
   const CHAT_LEGACY_OWNER_LABEL = '사장님';
@@ -1692,6 +1745,7 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
   /* ===== 매장 채팅 (보내는 사람 · 메시지 정리 · 읽음/배지) ===== */
   function persistChatData() {
     chatMessages = pruneChatImages(chatMessages);
+    chatMessages = pruneChatFiles(chatMessages);
     const save = (msgs) => {
       localStorage.setItem(CHAT_MSG_KEY, JSON.stringify(msgs));
       localStorage.setItem(CHAT_DEL_KEY, JSON.stringify(deletedChatIds));
@@ -1699,16 +1753,21 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
     try {
       save(chatMessages);
     } catch (e) {
-      /* 저장 공간이 부족하면 가장 오래된 사진부터 만료 처리해 텍스트 기록·새 사진을 지킨다 */
+      /* 저장 공간이 부족하면 가장 오래된 사진·파일부터 만료 처리해 텍스트 기록·새 첨부를 지킨다 */
       let cur = chatMessages;
       let guard = 0;
-      while (guard++ < CHAT_MAX_PHOTOS + 5) {
-        const idx = cur.findIndex(m => m && isValidChatImage(m.image));
+      while (guard++ < CHAT_MAX_PHOTOS + CHAT_MAX_FILES + 10) {
+        const idx = cur.findIndex(m => m && (isValidChatImage(m.image) || isValidChatFile(m.fileData)));
         if (idx === -1) break;
         const copy = cur.slice();
         const old = Object.assign({}, copy[idx]);
-        delete old.image;
-        old.imageExpired = true;
+        if (isValidChatImage(old.image)) {
+          delete old.image;
+          old.imageExpired = true;
+        } else {
+          delete old.fileData;
+          old.fileExpired = true;
+        }
         copy[idx] = old;
         try {
           save(copy);
@@ -1721,13 +1780,42 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
   function isValidChatImage(v) {
     return typeof v === 'string' && v.length <= CHAT_IMAGE_DATA_MAX && CHAT_IMAGE_DATA_RE.test(v);
   }
+  function isValidChatFile(v) {
+    return typeof v === 'string' && v.length <= CHAT_FILE_DATA_MAX && CHAT_FILE_DATA_RE.test(v);
+  }
+  /* 파일명은 표시·저장에만 쓰고 제어문자·경로 구분자·앞쪽 점은 지운다(XSS·경로 조작 방지) */
+  function sanitizeChatFileName(name) {
+    let s = (typeof name === 'string') ? name : '';
+    s = s.replace(/[\u0000-\u001F\u007F\/\\]/g, '').replace(/\s+/g, ' ').trim().replace(/^\.+/, '');
+    if (!s) s = 'file';
+    if (s.length > 120) {
+      const dot = s.lastIndexOf('.');
+      const ext = (dot > 0 && s.length - dot <= 16) ? s.slice(dot) : '';
+      s = s.slice(0, 120 - ext.length) + ext;
+    }
+    return s;
+  }
+  function chatFileMimeFromData(v) {
+    const m = /^data:([^;,]+)/.exec(typeof v === 'string' ? v : '');
+    return m ? m[1].toLowerCase() : '';
+  }
+  function formatChatFileSize(bytes) {
+    const n = Number(bytes);
+    if (!isFinite(n) || n < 0) return '';
+    if (n < 1024) return Math.round(n) + ' B';
+    if (n < 1024 * 1024) return (n / 1024 >= 100 ? Math.round(n / 1024) : (n / 1024).toFixed(1)) + ' KB';
+    return (n / (1024 * 1024)).toFixed(1) + ' MB';
+  }
   function sanitizeChatMessage(m) {
     if (!m || typeof m !== 'object' || typeof m.id !== 'string' || !m.id) return null;
     const text = typeof m.text === 'string' ? m.text : '';
     const hasImage = isValidChatImage(m.image);
     const expired = m.imageExpired === true && !hasImage;
-    /* 사진도 텍스트도 없는 메시지는 버린다(사진만 있는 메시지는 text=빈 문자열로 허용) */
-    if (!text && !hasImage && !expired) return null;
+    const rawFileName = typeof m.fileName === 'string' ? m.fileName.trim() : '';
+    const hasFile = isValidChatFile(m.fileData) && rawFileName.length > 0;
+    const fileExpired = m.fileExpired === true && !hasFile && rawFileName.length > 0;
+    /* 사진도 파일도 텍스트도 없는 메시지는 버린다(사진·파일만 있는 메시지는 text=빈 문자열로 허용) */
+    if (!text && !hasImage && !expired && !hasFile && !fileExpired) return null;
     const out = {
       id: m.id,
       sender: normalizeChatSender((typeof m.sender === 'string' && m.sender) ? m.sender : CHAT_OWNER_LABEL),
@@ -1738,6 +1826,19 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
     if (typeof m.deviceId === 'string' && m.deviceId.trim()) out.deviceId = m.deviceId.trim().slice(0, 80);
     if (hasImage) out.image = m.image;
     else if (expired) out.imageExpired = true;
+    if (hasFile) {
+      out.fileName = sanitizeChatFileName(rawFileName);
+      out.fileType = chatFileMimeFromData(m.fileData) || 'application/octet-stream';
+      const fs = Number(m.fileSize);
+      out.fileSize = (isFinite(fs) && fs > 0) ? Math.floor(fs) : 0;
+      out.fileData = m.fileData;
+    } else if (fileExpired) {
+      out.fileName = sanitizeChatFileName(rawFileName);
+      if (typeof m.fileType === 'string' && CHAT_FILE_MIME_RE.test(m.fileType)) out.fileType = m.fileType;
+      const fs = Number(m.fileSize);
+      if (isFinite(fs) && fs > 0) out.fileSize = Math.floor(fs);
+      out.fileExpired = true;
+    }
     return out;
   }
   /* 최신 CHAT_MAX_PHOTOS(30)개의 사진만 남기고, 그보다 오래된 사진은 image를 지워 만료 표시로 바꾼다 */
@@ -1757,6 +1858,26 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
     }
     return msgs;
   }
+  /* 최신 CHAT_MAX_FILES(20)개·전체 CHAT_FILE_TOTAL_MAX자까지만 남기고, 넘으면 fileData를 지워 만료 표시로 바꾼다 */
+  function pruneChatFiles(msgs) {
+    if (!Array.isArray(msgs)) return [];
+    let kept = 0;
+    let total = 0;
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      const m = msgs[i];
+      if (!m || !isValidChatFile(m.fileData)) continue;
+      kept++;
+      total += m.fileData.length;
+      if (kept > CHAT_MAX_FILES || total > CHAT_FILE_TOTAL_MAX) {
+        const copy = Object.assign({}, m);
+        delete copy.fileData;
+        copy.fileExpired = true;
+        msgs[i] = copy;
+        total -= m.fileData.length;
+      }
+    }
+    return msgs;
+  }
   /* 로컬·원격 채팅을 id 기준 합집합으로 합친다 (삭제 tombstone 제외, 오래된 300개 초과는 버림) */
   function buildChatData(msgLists, delLists) {
     const delSet = new Set();
@@ -1772,9 +1893,24 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
         if (!m || delSet.has(m.id)) return;
         const cur = byId.get(m.id);
         if (!cur) { byId.set(m.id, m); return; }
-        /* 같은 id면 사진이 살아 있는 쪽을 우선하고, deviceId는 있는 쪽을 남긴다 */
+        /* 같은 id면 사진·파일이 살아 있는 쪽을 우선하고, deviceId는 있는 쪽을 남긴다 */
         let merged = cur;
-        if (!cur.image && m.image) merged = m;
+        const preferImage = !cur.image && m.image;
+        const preferFile = !cur.fileData && m.fileData;
+        if (preferImage || preferFile) {
+          merged = Object.assign({}, cur);
+          if (preferImage) {
+            merged.image = m.image;
+            delete merged.imageExpired;
+          }
+          if (preferFile) {
+            merged.fileData = m.fileData;
+            delete merged.fileExpired;
+            if (m.fileName) merged.fileName = m.fileName;
+            if (m.fileType) merged.fileType = m.fileType;
+            if (m.fileSize) merged.fileSize = m.fileSize;
+          }
+        }
         if (!merged.deviceId && (cur.deviceId || m.deviceId)) {
           merged = Object.assign({}, merged, { deviceId: cur.deviceId || m.deviceId });
         }
@@ -1782,7 +1918,7 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
       });
     });
     const msgs = Array.from(byId.values()).sort((a, b) => (a.ts - b.ts) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-    const cappedMsgs = pruneChatImages(msgs.length > CHAT_MAX_MESSAGES ? msgs.slice(msgs.length - CHAT_MAX_MESSAGES) : msgs);
+    const cappedMsgs = pruneChatFiles(pruneChatImages(msgs.length > CHAT_MAX_MESSAGES ? msgs.slice(msgs.length - CHAT_MAX_MESSAGES) : msgs));
     let dels = Array.from(delSet);
     if (dels.length > CHAT_MAX_DELETED) dels = dels.slice(dels.length - CHAT_MAX_DELETED);
     return { messages: cappedMsgs, deletedIds: dels };
@@ -3964,9 +4100,12 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
         line.className = 'chat-line';
         const bubble = document.createElement('div');
         bubble.className = 'chat-bubble';
-        /* 사진은 검증된 data URL(jpeg/png/webp)만 img.src로 넣고, 텍스트는 항상 textContent로만 넣는다(XSS 방지) */
+        /* 사진은 검증된 data URL(jpeg/png/webp)만 img.src로 넣고, 파일명·텍스트는 항상 textContent로만 넣는다(XSS 방지) */
         const hasImg = isValidChatImage(m.image);
         const hasTxt = typeof m.text === 'string' && m.text.length > 0;
+        const fileLabel = (typeof m.fileName === 'string' && m.fileName.trim()) ? sanitizeChatFileName(m.fileName) : '';
+        const hasFile = isValidChatFile(m.fileData) && fileLabel.length > 0;
+        const fileExpired = !hasFile && m.fileExpired === true && fileLabel.length > 0;
         if (hasImg || m.imageExpired) bubble.classList.add('has-photo');
         if (hasImg) {
           const photo = document.createElement('img');
@@ -3987,6 +4126,49 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
           ex.className = 'chat-photo-expired';
           ex.textContent = '만료된 사진';
           bubble.appendChild(ex);
+          if (hasTxt) {
+            const cap = document.createElement('div');
+            cap.className = 'chat-caption';
+            cap.textContent = m.text;
+            bubble.appendChild(cap);
+          }
+        } else if (hasFile || fileExpired) {
+          bubble.classList.add('has-file');
+          const card = document.createElement('div');
+          card.className = 'chat-file';
+          const icon = document.createElement('span');
+          icon.className = 'chat-file-icon';
+          icon.setAttribute('aria-hidden', 'true');
+          icon.textContent = '📎';
+          const info = document.createElement('div');
+          info.className = 'chat-file-info';
+          const nm = document.createElement('div');
+          nm.className = 'chat-file-name';
+          nm.textContent = fileLabel;
+          const meta = document.createElement('div');
+          meta.className = 'chat-file-meta';
+          const sizeLabel = formatChatFileSize(m.fileSize);
+          const typeLabel = (typeof m.fileType === 'string' && CHAT_FILE_MIME_RE.test(m.fileType)) ? m.fileType : '';
+          if (fileExpired) {
+            meta.textContent = '만료된 파일' + (sizeLabel ? ' · ' + sizeLabel : '');
+          } else {
+            const parts = [];
+            if (sizeLabel) parts.push(sizeLabel);
+            if (typeLabel && typeLabel !== 'application/octet-stream') parts.push(typeLabel);
+            meta.textContent = parts.length ? parts.join(' · ') : '파일';
+          }
+          info.append(nm, meta);
+          card.append(icon, info);
+          if (hasFile) {
+            const saveBtn = document.createElement('button');
+            saveBtn.type = 'button';
+            saveBtn.className = 'chat-file-save';
+            saveBtn.textContent = '저장';
+            saveBtn.setAttribute('aria-label', fileLabel + ' 저장');
+            saveBtn.onclick = (ev) => { ev.stopPropagation(); downloadChatFile(m); };
+            card.appendChild(saveBtn);
+          }
+          bubble.appendChild(card);
           if (hasTxt) {
             const cap = document.createElement('div');
             cap.className = 'chat-caption';
@@ -4256,6 +4438,131 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
       if (fi) fi.value = '';
     }
   }
+  /* ===== 채팅 일반 파일 (.mdr/.macro/.txt/.json/.pdf/.zip 등 모든 파일) ===== */
+  function isChatImageFile(file) {
+    if (!file) return false;
+    if (file.type && /^image\//.test(file.type)) return true;
+    if (!file.type && /\.(jpe?g|png|gif|webp|bmp|heic|heif)$/i.test(file.name || '')) return true;
+    return false;
+  }
+  function readChatFileAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      try {
+        const r = new FileReader();
+        r.onload = () => resolve(typeof r.result === 'string' ? r.result : '');
+        r.onerror = () => reject(new Error('read fail'));
+        r.readAsDataURL(file);
+      } catch (e) { reject(e); }
+    });
+  }
+  async function sendChatFile(file) {
+    if (!file || chatPhotoBusy) return;
+    if (!isSyncConfigured()) {
+      setChatNotice('설정 탭에서 실시간 공유를 연결하면 파일을 보낼 수 있어요.', true);
+      return;
+    }
+    if (file.size > CHAT_FILE_MAX_BYTES) {
+      setChatNotice('파일이 너무 커요 · 2MB 이하 파일만 보낼 수 있어요 (선택: ' + formatChatFileSize(file.size) + ')', true);
+      return;
+    }
+    chatPhotoBusy = true;
+    const pbtn = document.getElementById('chatPhotoBtn');
+    if (pbtn) pbtn.disabled = true;
+    setChatNotice('파일 전송 중...');
+    try {
+      let dataUrl = '';
+      try {
+        dataUrl = await readChatFileAsDataUrl(file);
+      } catch (e) {
+        setChatNotice('파일을 읽지 못했어요. 다시 시도해 주세요.', true);
+        return;
+      }
+      if (!isValidChatFile(dataUrl)) {
+        setChatNotice('파일을 보낼 수 없어요 · 2MB 이하 파일만 보낼 수 있어요.', true);
+        return;
+      }
+      const fileName = sanitizeChatFileName(file.name || 'file');
+      const inp = document.getElementById('chatInput');
+      const caption = inp ? inp.value.trim() : '';
+      const ts = Date.now();
+      const msg = {
+        id: 'c_' + ts.toString(36) + '_' + Math.random().toString(36).slice(2, 6),
+        sender: myChatSender(),
+        text: caption,
+        fileName: fileName,
+        fileType: chatFileMimeFromData(dataUrl) || 'application/octet-stream',
+        fileSize: (typeof file.size === 'number' && file.size >= 0) ? file.size : 0,
+        fileData: dataUrl,
+        ts: ts
+      };
+      if (syncCfg.deviceId) msg.deviceId = String(syncCfg.deviceId);
+      chatMessages.push(msg);
+      if (chatMessages.length > CHAT_MAX_MESSAGES) chatMessages = chatMessages.slice(chatMessages.length - CHAT_MAX_MESSAGES);
+      chatMessages = pruneChatImages(chatMessages);
+      chatMessages = pruneChatFiles(chatMessages);
+      persistChatData();
+      if (inp) { inp.value = ''; inp.style.height = 'auto'; }
+      chatScrollToBottom = true;
+      markChatRead();
+      render();
+      /* 수동 모드(autoSync=false)라도 파일을 보낸 직후 바로 클라우드에 올린다 */
+      const ok = await pushChatChange();
+      if (ok) {
+        setChatNotice('파일을 보냈어요 · ' + formatHM(Date.now()));
+      } else if (!chatNoticeMsg || chatNoticeMsg === '파일 전송 중...' || chatNoticeMsg === '연결 확인 중…' || chatNoticeMsg === '파일을 보내지 못했어요 · 인터넷 연결을 확인해 주세요.') {
+        setChatNotice('파일을 보내지 못했어요 · 인터넷 연결을 확인해 주세요.', true);
+      }
+      resetChatManualPickIfPending();
+      updateChatBadge();
+    } finally {
+      chatPhotoBusy = false;
+      const b = document.getElementById('chatPhotoBtn');
+      if (b) b.disabled = false;
+      const fi = document.getElementById('chatPhotoInput');
+      if (fi) fi.value = '';
+    }
+  }
+  /* 저장 버튼: 앱 안(AlbaAndroid.saveChatFile)에서는 Downloads 폴더에 바로 저장하고, 브라우저에서는 blob 다운로드 */
+  function downloadChatFile(m) {
+    if (!m || !isValidChatFile(m.fileData)) {
+      setChatNotice('만료된 파일은 저장할 수 없어요.', true);
+      return;
+    }
+    const name = sanitizeChatFileName(m.fileName);
+    const mime = chatFileMimeFromData(m.fileData) || 'application/octet-stream';
+    const comma = m.fileData.indexOf(',');
+    const b64 = comma >= 0 ? m.fileData.slice(comma + 1) : '';
+    if (!b64) {
+      setChatNotice('파일을 저장하지 못했어요. 다시 시도해 주세요.', true);
+      return;
+    }
+    try {
+      if (window.AlbaAndroid && typeof window.AlbaAndroid.saveChatFile === 'function') {
+        const res = window.AlbaAndroid.saveChatFile(name, mime, b64);
+        if (res === 'ok') setChatNotice('파일을 저장했어요 · ' + name);
+        else setChatNotice('파일을 저장하지 못했어요. 다시 시도해 주세요.', true);
+        return;
+      }
+    } catch (e) {}
+    try {
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const blob = new Blob([bytes], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = name;
+      a.rel = 'noopener';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) {} }, 4000);
+      setChatNotice('파일을 저장했어요 · ' + name);
+    } catch (e) {
+      setChatNotice('파일을 저장하지 못했어요. 다시 시도해 주세요.', true);
+    }
+  }
   function openChatLightbox(src) {
     if (!isValidChatImage(src)) return;
     const box = document.getElementById('chatLightbox');
@@ -4419,7 +4726,11 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
   };
   document.getElementById('chatPhotoInput').addEventListener('change', (e) => {
     const f = e.target.files && e.target.files[0];
-    if (f) sendChatPhoto(f);
+    if (!f) return;
+    /* 사진(image/*)은 기존처럼 리사이즈·JPEG 압축 경로, 그 외 모든 파일은 원본 그대로 전송 */
+    if (isChatImageFile(f)) sendChatPhoto(f);
+    else sendChatFile(f);
+    try { e.target.value = ''; } catch (err) {}
   });
   document.getElementById('chatLightboxClose').onclick = () => { closeChatLightbox(); };
   document.getElementById('chatLightbox').addEventListener('click', (e) => {
