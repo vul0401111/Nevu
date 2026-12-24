@@ -8,6 +8,8 @@
 · 오래된 사진은 WATCH 폴더 안에서만 최근 KEEP_MAX(50)장으로 자동 정리
 · v1.0.1: 예전 스크립트가 보던 DCIM/Camera·Pictures·Pictures/MacroDroid·Download 폴더의
   직속 이미지도 함께 감시하지만 **읽기 전용** — 이 폴더들의 파일은 절대 삭제하지 않음
+· v1.0.2: MacroDroid 클릭 타이밍 복원 — Session(keep-alive), /reset 뒤 0.2초 대기,
+  빵마다 0.16초 간격, 전송 결과 한 줄 로그
 
 사용법:
   python ~/bakery-pos-ai/pos_yolo.py              # 평소 실행 (감시 + 30분마다 업데이트 확인)
@@ -33,7 +35,7 @@ try:
 except ImportError:  # 설치 전 --help 등은 동작하도록
     requests = None
 
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 
 # ── 경로 / 설정 ────────────────────────────────────────────────
 BASE_DIR = os.path.expanduser("~/bakery-pos-ai")
@@ -55,6 +57,8 @@ CONF = 0.45
 IOU = 0.45
 MACRO = "http://127.0.0.1:8080"
 SEND_MACRO = True
+RESET_DELAY_SEC = 0.2   # /reset 뒤 MacroDroid가 초기화를 마칠 시간
+ITEM_DELAY_SEC = 0.16   # 빵 클릭 1건당 간격 (원래 동작하던 스크립트와 동일)
 
 UPDATE_URL = "https://vul0401111.github.io/Nevu/pos-ai/version.json"
 UPDATE_CHECK_SEC = 1800  # 시작 시 1회 + 30분마다
@@ -513,33 +517,65 @@ def load_model(model_path):
 
 
 # ── MacroDroid 전송 ────────────────────────────────────────────
-def send_macro(counts, macro=None, sleep_sec=0.08):
-    """POSTS: GET {MACRO}/reset → 감지된 빵마다 GET {MACRO}/{name}."""
+def send_macro(counts, macro=None, sleep_sec=ITEM_DELAY_SEC, reset_sleep_sec=RESET_DELAY_SEC):
+    """GET {MACRO}/reset → reset_sleep_sec 대기 → 감지된 빵마다 GET {MACRO}/{name} → sleep_sec 대기.
+
+    HTTP keep-alive를 위해 requests.Session을 쓴다(최소한의 가짜 requests 모듈은 requests.get으로 대체).
+    Returns: 모든 요청이 성공(HTTP < 400)했으면 True.
+    """
     macro = (macro or MACRO).rstrip("/")
     if requests is None:
         print("⚠️ MacroDroid 전송 실패: requests 모듈이 없어요 (pip install requests)")
         return False
+
+    sess = None
+    if hasattr(requests, "Session"):
+        try:
+            sess = requests.Session()
+        except Exception:
+            sess = None
+    get = sess.get if sess is not None else requests.get
+
     ok = True
+    total_items = sum(max(0, int(cnt)) for cnt in counts.values())
+    sent_items = 0
     try:
-        r = requests.get(f"{macro}/reset", timeout=2)
-        if r.status_code >= 400:
-            print(f"⚠️ MacroDroid /reset 응답 HTTP {r.status_code}")
-            ok = False
-    except Exception as e:
-        print(f"⚠️ MacroDroid 전송 실패 (/reset): {e}")
-        return False
-    for name, cnt in counts.items():
-        for _ in range(int(cnt)):
-            try:
-                r = requests.get(f"{macro}/{quote(str(name), safe='')}", timeout=2)
-            except Exception as e:
-                print(f"⚠️ MacroDroid 전송 실패 (/{name}): {e}")
-                return False
+        try:
+            r = get(f"{macro}/reset", timeout=2)
             if r.status_code >= 400:
-                print(f"⚠️ MacroDroid 전송 실패: /{name} → HTTP {r.status_code}")
+                print(f"⚠️ MacroDroid /reset 응답 HTTP {r.status_code}")
                 ok = False
-            time.sleep(sleep_sec)
-    return ok
+        except Exception as e:
+            print(f"⚠️ MacroDroid 전송 실패 (/reset): {e}")
+            return False
+        time.sleep(reset_sleep_sec)
+
+        for name, cnt in counts.items():
+            for _ in range(max(0, int(cnt))):
+                try:
+                    r = get(f"{macro}/{quote(str(name), safe='')}", timeout=2)
+                except Exception as e:
+                    print(f"⚠️ MacroDroid 전송 실패 (/{name}): {e}")
+                    print(f"⚠️ MacroDroid 전송 미완료: /reset + {sent_items}/{total_items}건만 성공")
+                    return False
+                if r.status_code >= 400:
+                    print(f"⚠️ MacroDroid 전송 실패: /{name} → HTTP {r.status_code}")
+                    ok = False
+                else:
+                    sent_items += 1
+                time.sleep(sleep_sec)
+
+        if ok:
+            print(f"📨 MacroDroid 전송 완료: /reset + {sent_items}건")
+        else:
+            print(f"⚠️ MacroDroid 전송 일부 실패: /reset + {sent_items}/{total_items}건 성공")
+        return ok
+    finally:
+        if sess is not None:
+            try:
+                sess.close()
+            except Exception:
+                pass
 
 
 # ── 메인 ───────────────────────────────────────────────────────
