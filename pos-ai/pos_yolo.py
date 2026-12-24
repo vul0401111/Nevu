@@ -12,6 +12,9 @@
   빵마다 0.16초 간격, 전송 결과 한 줄 로그
 · v1.0.3: 21종 2차 모델(2.0.0-21class-v2) 대응 — MacroDroid 웹훅 별칭(MACRO_ALIASES:
   egg_salt_bread → egg_salt) 적용, 감지 로그에는 원래 클래스 이름 유지
+· v1.0.4: IGNORE_CLASSES(campagne) 임시 제외 — 전송 대상에서 빼고 남는 빵이 없으면
+  /reset도 보내지 않음. 개별 빵 전송 실패·타임아웃 시 중단하지 않고 다음 빵으로 계속 진행.
+  콘솔 로그에는 한글 빵 이름(DISPLAY_NAMES) 표시(웹훅 URL은 영문 클래스 이름 그대로)
 
 사용법:
   python ~/bakery-pos-ai/pos_yolo.py              # 평소 실행 (감시 + 30분마다 업데이트 확인)
@@ -37,7 +40,7 @@ try:
 except ImportError:  # 설치 전 --help 등은 동작하도록
     requests = None
 
-VERSION = "1.0.3"
+VERSION = "1.0.4"
 
 # ── 경로 / 설정 ────────────────────────────────────────────────
 BASE_DIR = os.path.expanduser("~/bakery-pos-ai")
@@ -65,6 +68,34 @@ ITEM_DELAY_SEC = 0.16   # 빵 클릭 1건당 간격 (원래 동작하던 스크�
 # 모델 클래스 이름 → 기존 MacroDroid 웹훅 이름표 매핑 (다를 때만 적는다)
 MACRO_ALIASES = {
     "egg_salt_bread": "egg_salt",  # match existing MacroDroid webhook name
+}
+
+# 전송 대상에서 임시로 제외할 클래스 (MacroDroid 쪽 응답 지연·타임아웃이 확인된 항목)
+IGNORE_CLASSES = {"campagne"}
+
+# 콘솔 로그 표시용 한글 빵 이름 (MacroDroid 웹훅 URL은 영문 클래스 이름/별칭 그대로 사용)
+DISPLAY_NAMES = {
+    "egg_tart": "에그타르트",
+    "salt_bread": "소금빵",
+    "croissant": "크루아상",
+    "baguette": "바게트",
+    "red_bean": "단팥빵",
+    "soboro": "소보로",
+    "campagne": "깜빠뉴",
+    "potato_ciabatta": "감자치아바타",
+    "squid_baguette": "먹물바게트",
+    "sausage_bread": "통통소세지빵",
+    "basque_tart": "바스크타르트",
+    "pretzel": "프레첼",
+    "egg_salt_bread": "에그소금빵",
+    "cucumber_baguette": "오이바게트",
+    "cheese_france": "치즈프랑스",
+    "chestnut_bread": "공주밤식빵",
+    "pain_au_suisse": "뺑오스위스",
+    "pain_au_chocolat": "뺑오쇼콜라",
+    "laugen_scone": "라우겐스콘",
+    "vanilla_kouign_amann": "바닐라퀸아망",
+    "morning_roll": "모닝빵",
 }
 
 UPDATE_URL = "https://vul0401111.github.io/Nevu/pos-ai/version.json"
@@ -524,16 +555,55 @@ def load_model(model_path):
 
 
 # ── MacroDroid 전송 ────────────────────────────────────────────
+def display_name(name):
+    """콘솔 로그용 한글 빵 이름. DISPLAY_NAMES에 없으면 원래 이름 그대로."""
+    return DISPLAY_NAMES.get(name, name)
+
+
+def format_counts(counts):
+    """{이름: 개수}를 한글 표시 이름의 dict 문자열로 바꿔 로그에 보여 준다."""
+    if not counts:
+        return "{}"
+    return "{" + ", ".join(f"{display_name(k)!r}: {v}" for k, v in counts.items()) + "}"
+
+
+def filter_ignored(counts):
+    """감지 결과에서 IGNORE_CLASSES 항목을 전송 대상에서 제외.
+
+    Returns: (전송할 counts, 제외된 {이름: 개수})
+    """
+    kept = {}
+    ignored = {}
+    for name, cnt in (counts or {}).items():
+        n = max(0, int(cnt))
+        if name in IGNORE_CLASSES:
+            if n > 0:
+                ignored[name] = n
+            continue
+        kept[name] = n
+    return kept, ignored
+
+
 def send_macro(counts, macro=None, sleep_sec=ITEM_DELAY_SEC, reset_sleep_sec=RESET_DELAY_SEC):
     """GET {MACRO}/reset → reset_sleep_sec 대기 → 감지된 빵마다 GET {MACRO}/{name} → sleep_sec 대기.
 
+    IGNORE_CLASSES에 든 빵은 전송 대상에서 빼고, 남는 빵이 없으면 /reset도 보내지 않는다.
+    개별 빵 요청의 실패·타임아웃은 기록만 하고 다음 빵으로 계속 진행한다(/reset 실패만 중단).
     HTTP keep-alive를 위해 requests.Session을 쓴다(최소한의 가짜 requests 모듈은 requests.get으로 대체).
-    Returns: 모든 요청이 성공(HTTP < 400)했으면 True.
+    Returns: 전송한 요청이 모두 성공(HTTP < 400)했으면 True.
     """
     macro = (macro or MACRO).rstrip("/")
     if requests is None:
         print("⚠️ MacroDroid 전송 실패: requests 모듈이 없어요 (pip install requests)")
         return False
+
+    counts, ignored = filter_ignored(counts)
+    if ignored:
+        detail = ", ".join(f"{display_name(k)} ×{v}" for k, v in ignored.items())
+        print(f"⏭️ 임시 제외(오인식): {detail}")
+    if not counts or sum(v for v in counts.values()) <= 0:
+        print("⏭️ 전송할 빵이 없어 /reset 을 보내지 않습니다")
+        return True
 
     sess = None
     if hasattr(requests, "Session"):
@@ -546,6 +616,7 @@ def send_macro(counts, macro=None, sleep_sec=ITEM_DELAY_SEC, reset_sleep_sec=RES
     ok = True
     total_items = sum(max(0, int(cnt)) for cnt in counts.values())
     sent_items = 0
+    sent_detail = {}
     try:
         try:
             r = get(f"{macro}/reset", timeout=2)
@@ -561,24 +632,32 @@ def send_macro(counts, macro=None, sleep_sec=ITEM_DELAY_SEC, reset_sleep_sec=RES
             target = MACRO_ALIASES.get(name, name)
             if target != name:
                 print(f"🔁 MacroDroid 별칭 적용: {name} → /{target}")
+            kname = display_name(name)
             for _ in range(max(0, int(cnt))):
                 try:
                     r = get(f"{macro}/{quote(str(target), safe='')}", timeout=2)
                 except Exception as e:
-                    print(f"⚠️ MacroDroid 전송 실패 (/{target}): {e}")
-                    print(f"⚠️ MacroDroid 전송 미완료: /reset + {sent_items}/{total_items}건만 성공")
-                    return False
+                    print(f"⚠️ MacroDroid 전송 실패: {kname} (/{target}): {e} — 다음 빵으로 계속")
+                    ok = False
+                    time.sleep(sleep_sec)
+                    continue
                 if r.status_code >= 400:
-                    print(f"⚠️ MacroDroid 전송 실패: /{target} → HTTP {r.status_code}")
+                    print(
+                        f"⚠️ MacroDroid 전송 실패: {kname} (/{target}) → "
+                        f"HTTP {r.status_code} — 다음 빵으로 계속"
+                    )
                     ok = False
                 else:
                     sent_items += 1
+                    sent_detail[kname] = sent_detail.get(kname, 0) + 1
                 time.sleep(sleep_sec)
 
+        summary = ", ".join(f"{k} {v}" for k, v in sent_detail.items())
+        suffix = f" ({summary})" if summary else ""
         if ok:
-            print(f"📨 MacroDroid 전송 완료: /reset + {sent_items}건")
+            print(f"📨 MacroDroid 전송 완료: /reset + {sent_items}건{suffix}")
         else:
-            print(f"⚠️ MacroDroid 전송 일부 실패: /reset + {sent_items}/{total_items}건 성공")
+            print(f"⚠️ MacroDroid 전송 일부 실패: /reset + {sent_items}/{total_items}건 성공{suffix}")
         return ok
     finally:
         if sess is not None:
@@ -625,7 +704,7 @@ def poll_once(
                 continue
             seen[fp] = key
             done.append(fp)
-            print(f"🍞 {fn} | {ms:.0f}ms | {counts if counts else '빵 없음'}")
+            print(f"🍞 {fn} | {ms:.0f}ms | {format_counts(counts) if counts else '빵 없음'}")
             if send and counts:
                 send_fn(counts)
     return done
