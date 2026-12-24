@@ -17,6 +17,10 @@
   콘솔 로그에는 한글 빵 이름(DISPLAY_NAMES) 표시(웹훅 URL은 영문 클래스 이름 그대로)
 · v1.0.5: 29종 3차 모델(3.0.0-29class-v3) 대응 — 새 클래스 8종의 한글 표시 이름 추가
   (치즈퐁듀·초코칩스콘·초코바게트·초코휘낭시에·누텔라브라우니쿠키·플레인스콘·대파빵·고구마빵)
+· v1.0.6: 실행 로그 자동 업로드(선택) — ~/bakery-pos-ai/log_url.txt 에 주소를 한 줄 넣으면
+  시작·감지·MacroDroid 전송 결과·오류·하트비트와 최근 콘솔 로그 20줄을 백그라운드 스레드로
+  PUT 업로드(타임아웃 3초, 실패해도 본업은 계속). log_url.txt 가 없으면 아무 것도 하지 않음.
+  (공개 저장소에 DB 주소·방 코드를 넣지 않기 위한 분리 설정)
 
 사용법:
   python ~/bakery-pos-ai/pos_yolo.py              # 평소 실행 (감시 + 30분마다 업데이트 확인)
@@ -26,10 +30,13 @@
 """
 
 import ast
+import collections
+import datetime
 import hashlib
 import json
 import os
 import sys
+import threading
 import time
 import warnings
 from urllib.parse import quote
@@ -42,7 +49,7 @@ try:
 except ImportError:  # 설치 전 --help 등은 동작하도록
     requests = None
 
-VERSION = "1.0.5"
+VERSION = "1.0.6"
 
 # ── 경로 / 설정 ────────────────────────────────────────────────
 BASE_DIR = os.path.expanduser("~/bakery-pos-ai")
@@ -113,12 +120,284 @@ UPDATE_CHECK_SEC = 1800  # 시작 시 1회 + 30분마다
 HTTP_TIMEOUT = 8
 DOWNLOAD_TIMEOUT = 120
 
+# ── 실행 로그 자동 업로드 (v1.0.6, 선택) ─────────────────────────
+# ~/bakery-pos-ai/log_url.txt 에 https://… 주소를 한 줄 넣으면 켜진다. 없으면 조용히 꺼짐.
+LOG_URL_FILE = os.path.join(BASE_DIR, "log_url.txt")
+LOG_TIMEOUT = 3           # 업로드 요청 타임아웃(초) — 본업을 막지 않도록 짧게
+LOG_HEARTBEAT_SEC = 300   # 변화가 없어도 5분마다 현재 상태를 올림
+LOG_DEBOUNCE_SEC = 0.25   # 연속 이벤트는 잠깐 묶어서 한 번에 올림
+LOG_TAIL_MAX = 20         # tail_lines 에 담는 최근 콘솔 로그 줄 수
+LOG_EVENTS_MAX = 20       # events 에 담는 최근 이벤트 수
+LOG_ERROR_DEDUPE_SEC = 15  # 같은 오류가 반복될 때 업로드 폭주 방지
+
 USAGE = """사용법:
   python ~/bakery-pos-ai/pos_yolo.py                 평소 실행 (사진 감시 + 자동 업데이트)
   python ~/bakery-pos-ai/pos_yolo.py --check-only    업데이트 상태만 확인 (파일 변경 없음)
   python ~/bakery-pos-ai/pos_yolo.py --update-now    업데이트를 지금 적용하고 종료
   python ~/bakery-pos-ai/pos_yolo.py --version       버전 출력
 """
+
+# ── 실행 로그 자동 업로드 (v1.0.6) ───────────────────────────────
+# 콘솔로 찍히는 print 줄을 최근 몇 줄까지 모아 tail_lines 로 올린다.
+_BUILTIN_PRINT = print
+_LOG_TAIL = collections.deque(maxlen=60)
+_LOG_LOCK = threading.Condition(threading.RLock())
+_LOG_EVENTS = collections.deque(maxlen=LOG_EVENTS_MAX)
+_LOG_STATE = {
+    "dirty": False,
+    "uploading": False,
+    "updated_at": "",
+    "event": "",
+    "watch_dirs": [],
+    "last_image": "",
+    "last_result": {},
+    "last_result_en": {},
+    "webhook": None,
+    "error": "",
+    "error_t": 0.0,
+    "next_heartbeat": None,
+    "last_upload_at": "",
+    "last_upload_status": "",
+}
+_LOG_THREAD = None
+_LOG_STOP = False
+_LAST_REMOTE_VERSION = {}
+
+
+def print(*args, **kwargs):  # noqa: A001 — 콘솔 출력은 그대로, tail_lines 에도 남김
+    try:
+        line = " ".join(str(a) for a in args)
+        for part in (line.splitlines() or [""]):
+            _LOG_TAIL.append(part[:300])
+    except Exception:
+        pass
+    _BUILTIN_PRINT(*args, **kwargs)
+
+
+def _now_kst():
+    kst = datetime.timezone(datetime.timedelta(hours=9))
+    return datetime.datetime.now(kst).isoformat(timespec="seconds")
+
+
+def read_log_url(path=None):
+    """log_url.txt 에서 업로드 주소를 읽는다. 없거나 http(s) 주소가 아니면 ''."""
+    path = path or LOG_URL_FILE
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            for line in f:
+                s = line.strip()
+                if not s or s.startswith("#"):
+                    continue
+                if s.startswith("https://") or s.startswith("http://"):
+                    return s
+                return ""
+    except OSError:
+        return ""
+    return ""
+
+
+def model_version():
+    """version.json(원격 확인값 우선, 없으면 설치 폴더 파일)의 model_version."""
+    mv = str((_LAST_REMOTE_VERSION or {}).get("model_version") or "").strip()
+    if mv:
+        return mv
+    try:
+        with open(os.path.join(BASE_DIR, "version.json"), "r", encoding="utf-8") as f:
+            mv = str((json.load(f) or {}).get("model_version") or "").strip()
+        if mv:
+            return mv
+    except Exception:
+        pass
+    return "unknown"
+
+
+def watch_dir_status(watch=None, extra=None):
+    """감시 폴더 목록과 지금 존재 여부 [{path, exists, readonly}]"""
+    watch = WATCH if watch is None else watch
+    extra = EXTRA_WATCH_DIRS if extra is None else extra
+    out = []
+    for d in watch_dirs(watch, extra):
+        out.append({"path": d, "exists": os.path.isdir(d), "readonly": d != watch})
+    return out
+
+
+def _compact_webhook(wh):
+    if not isinstance(wh, dict):
+        return {}
+    keys = ("ok", "skipped", "path", "status", "error", "sent", "total")
+    return {k: wh[k] for k in keys if wh.get(k) not in (None, "")}
+
+
+def _ensure_log_thread():
+    global _LOG_THREAD
+    if _LOG_STOP:
+        return
+    t = _LOG_THREAD
+    if t is not None and t.is_alive():
+        return
+    t = threading.Thread(target=_log_worker, name="pos-log-uploader", daemon=True)
+    _LOG_THREAD = t
+    t.start()
+
+
+def log_event(event, **fields):
+    """실행 이벤트를 기록하고 백그라운드 업로드를 예약한다. 예외를 밖으로 던지지 않는다.
+
+    log_url.txt 가 없으면 아무 것도 하지 않고 False.
+    """
+    try:
+        if not read_log_url():
+            return False
+        now = _now_kst()
+        with _LOG_LOCK:
+            st = _LOG_STATE
+            if event == "error":
+                msg = str(fields.get("error") or "")
+                now_m = time.monotonic()
+                if msg == st.get("error") and now_m - st.get("error_t", 0.0) < LOG_ERROR_DEDUPE_SEC:
+                    return False
+                st["error_t"] = now_m
+            st["dirty"] = True
+            st["event"] = event
+            st["updated_at"] = now
+            detail = {}
+            if "watch_dirs" in fields:
+                st["watch_dirs"] = list(fields["watch_dirs"] or [])
+                detail["watch_dirs"] = [
+                    {"path": x.get("path"), "exists": bool(x.get("exists"))}
+                    for x in st["watch_dirs"] if isinstance(x, dict)
+                ]
+            if "last_image" in fields:
+                st["last_image"] = str(fields["last_image"] or "")
+                detail["image"] = st["last_image"]
+            if "last_result" in fields:
+                st["last_result"] = dict(fields["last_result"] or {})
+                detail["result"] = st["last_result"]
+            if "last_result_en" in fields:
+                st["last_result_en"] = dict(fields["last_result_en"] or {})
+                detail["result_en"] = st["last_result_en"]
+            if "webhook" in fields:
+                st["webhook"] = fields["webhook"]
+                detail["webhook"] = _compact_webhook(fields["webhook"])
+            if "error" in fields:
+                st["error"] = str(fields["error"] or "")
+                detail["error"] = st["error"]
+            rec = {"t": now, "event": event}
+            rec.update(detail)
+            _LOG_EVENTS.append(rec)
+            st["next_heartbeat"] = time.monotonic() + LOG_HEARTBEAT_SEC
+            _ensure_log_thread()
+            _LOG_LOCK.notify_all()
+        return True
+    except Exception:
+        return False
+
+
+def _build_log_payload_locked():
+    """_LOG_LOCK 을 잡은 채 호출한다."""
+    st = _LOG_STATE
+    watch = []
+    for x in st.get("watch_dirs") or []:
+        p = x.get("path") if isinstance(x, dict) else str(x)
+        item = {"path": p, "exists": bool(p) and os.path.isdir(p)}
+        if isinstance(x, dict) and "readonly" in x:
+            item["readonly"] = bool(x["readonly"])
+        watch.append(item)
+    return {
+        "script_version": VERSION,
+        "model_version": model_version(),
+        "updated_at": st.get("updated_at") or _now_kst(),
+        "event": st.get("event") or "heartbeat",
+        "watch_dirs": watch,
+        "last_image": st.get("last_image") or "",
+        "last_result": dict(st.get("last_result") or {}),
+        "last_result_en": dict(st.get("last_result_en") or {}),
+        "webhook": st.get("webhook"),
+        "error": st.get("error") or "",
+        "tail_lines": list(_LOG_TAIL)[-LOG_TAIL_MAX:],
+        "events": list(_LOG_EVENTS)[-LOG_EVENTS_MAX:],
+    }
+
+
+def _upload_log(payload):
+    url = read_log_url()
+    if not url or requests is None:
+        return False
+    put = getattr(requests, "put", None)
+    if put is None:
+        return False
+    try:
+        r = put(url, json=payload, timeout=LOG_TIMEOUT)
+        code = getattr(r, "status_code", None)
+        ok = isinstance(code, int) and code < 400
+        status = "ok" if ok else f"HTTP {code}"
+    except Exception as e:
+        ok = False
+        status = f"fail: {type(e).__name__}: {e}"
+    with _LOG_LOCK:
+        _LOG_STATE["last_upload_at"] = _now_kst()
+        _LOG_STATE["last_upload_status"] = status[:200]
+    return ok
+
+
+def _log_worker():
+    while True:
+        try:
+            with _LOG_LOCK:
+                if _LOG_STOP:
+                    return
+                st = _LOG_STATE
+                now_m = time.monotonic()
+                if not st["dirty"]:
+                    nh = st.get("next_heartbeat")
+                    if nh is None:
+                        nh = now_m + LOG_HEARTBEAT_SEC
+                        st["next_heartbeat"] = nh
+                    wait_s = nh - now_m
+                    if wait_s > 0:
+                        _LOG_LOCK.wait(timeout=wait_s)
+                        continue
+                    ts = _now_kst()
+                    st["event"] = "heartbeat"
+                    st["updated_at"] = ts
+                    _LOG_EVENTS.append({"t": ts, "event": "heartbeat"})
+                    st["next_heartbeat"] = time.monotonic() + LOG_HEARTBEAT_SEC
+                    st["dirty"] = True
+                # 감지 직후의 webhook 결과 등 연속 이벤트를 잠깐 묶어 한 번에
+                _LOG_LOCK.wait(timeout=LOG_DEBOUNCE_SEC)
+                if not st["dirty"] or _LOG_STOP:
+                    continue
+                payload = _build_log_payload_locked()
+                st["dirty"] = False
+                st["uploading"] = True
+            try:
+                _upload_log(payload)
+            finally:
+                with _LOG_LOCK:
+                    _LOG_STATE["uploading"] = False
+                    _LOG_LOCK.notify_all()
+        except Exception:
+            time.sleep(0.5)
+
+
+def log_flush(timeout=3.0):
+    """대기 중인 로그 업로드가 끝날 때까지 최대 timeout초 기다린다(확인·테스트용)."""
+    end = time.time() + max(0.0, timeout)
+    while time.time() < end:
+        with _LOG_LOCK:
+            if _LOG_THREAD is None or (not _LOG_STATE["dirty"] and not _LOG_STATE["uploading"]):
+                return True
+            _LOG_LOCK.wait(timeout=0.05)
+    return False
+
+
+def log_stop():
+    """백그라운드 로그 스레드를 멈춘다(주로 테스트 정리용)."""
+    global _LOG_STOP
+    with _LOG_LOCK:
+        _LOG_STOP = True
+        _LOG_LOCK.notify_all()
+
 
 np = None
 Image = None
@@ -337,6 +616,8 @@ def fetch_version(url=None):
     if not isinstance(data, dict):
         print("⚠️ version.json 형식이 올바르지 않아요 — 기존 파일로 계속 실행")
         return None
+    global _LAST_REMOTE_VERSION
+    _LAST_REMOTE_VERSION = data
     return data
 
 
@@ -605,6 +886,11 @@ def send_macro(counts, macro=None, sleep_sec=ITEM_DELAY_SEC, reset_sleep_sec=RES
     macro = (macro or MACRO).rstrip("/")
     if requests is None:
         print("⚠️ MacroDroid 전송 실패: requests 모듈이 없어요 (pip install requests)")
+        log_event("webhook_fail", webhook={
+            "ok": False, "path": "/reset", "status": None,
+            "error": "requests 모듈 없음", "sent": 0, "total": 0,
+            "paths": [], "failures": [],
+        })
         return False
 
     counts, ignored = filter_ignored(counts)
@@ -613,6 +899,10 @@ def send_macro(counts, macro=None, sleep_sec=ITEM_DELAY_SEC, reset_sleep_sec=RES
         print(f"⏭️ 임시 제외(오인식): {detail}")
     if not counts or sum(v for v in counts.values()) <= 0:
         print("⏭️ 전송할 빵이 없어 /reset 을 보내지 않습니다")
+        log_event("webhook_ok", webhook={
+            "ok": True, "skipped": True, "path": "", "status": None, "error": "",
+            "sent": 0, "total": 0, "paths": [], "failures": [],
+        })
         return True
 
     sess = None
@@ -627,14 +917,25 @@ def send_macro(counts, macro=None, sleep_sec=ITEM_DELAY_SEC, reset_sleep_sec=RES
     total_items = sum(max(0, int(cnt)) for cnt in counts.values())
     sent_items = 0
     sent_detail = {}
+    sent_paths = []
+    failures = []
+    last_req = {"path": "", "status": None, "error": ""}
     try:
         try:
+            sent_paths.append("/reset")
             r = get(f"{macro}/reset", timeout=2)
+            last_req = {"path": "/reset", "status": r.status_code, "error": ""}
             if r.status_code >= 400:
                 print(f"⚠️ MacroDroid /reset 응답 HTTP {r.status_code}")
                 ok = False
+                failures.append({"path": "/reset", "status": r.status_code, "error": ""})
         except Exception as e:
             print(f"⚠️ MacroDroid 전송 실패 (/reset): {e}")
+            log_event("webhook_fail", webhook={
+                "ok": False, "path": "/reset", "status": None, "error": str(e),
+                "sent": 0, "total": total_items, "paths": sent_paths,
+                "failures": [{"path": "/reset", "status": None, "error": str(e)}],
+            })
             return False
         time.sleep(reset_sleep_sec)
 
@@ -643,20 +944,26 @@ def send_macro(counts, macro=None, sleep_sec=ITEM_DELAY_SEC, reset_sleep_sec=RES
             if target != name:
                 print(f"🔁 MacroDroid 별칭 적용: {name} → /{target}")
             kname = display_name(name)
+            wpath = f"/{target}"
             for _ in range(max(0, int(cnt))):
+                sent_paths.append(wpath)
                 try:
                     r = get(f"{macro}/{quote(str(target), safe='')}", timeout=2)
                 except Exception as e:
                     print(f"⚠️ MacroDroid 전송 실패: {kname} (/{target}): {e} — 다음 빵으로 계속")
                     ok = False
+                    last_req = {"path": wpath, "status": None, "error": str(e)}
+                    failures.append({"path": wpath, "bread": kname, "status": None, "error": str(e)})
                     time.sleep(sleep_sec)
                     continue
+                last_req = {"path": wpath, "status": r.status_code, "error": ""}
                 if r.status_code >= 400:
                     print(
                         f"⚠️ MacroDroid 전송 실패: {kname} (/{target}) → "
                         f"HTTP {r.status_code} — 다음 빵으로 계속"
                     )
                     ok = False
+                    failures.append({"path": wpath, "bread": kname, "status": r.status_code, "error": ""})
                 else:
                     sent_items += 1
                     sent_detail[kname] = sent_detail.get(kname, 0) + 1
@@ -668,6 +975,11 @@ def send_macro(counts, macro=None, sleep_sec=ITEM_DELAY_SEC, reset_sleep_sec=RES
             print(f"📨 MacroDroid 전송 완료: /reset + {sent_items}건{suffix}")
         else:
             print(f"⚠️ MacroDroid 전송 일부 실패: /reset + {sent_items}/{total_items}건 성공{suffix}")
+        log_event("webhook_ok" if ok else "webhook_fail", webhook={
+            "ok": ok, "path": last_req["path"], "status": last_req["status"],
+            "error": last_req["error"], "sent": sent_items, "total": total_items,
+            "paths": sent_paths, "failures": failures,
+        })
         return ok
     finally:
         if sess is not None:
@@ -710,11 +1022,18 @@ def poll_once(
                 counts, ms = detect_fn(fp, sess, inp_name, names)
             except Exception as e:
                 print(f"⚠️ 인식 실패 {fn}: {e}")
+                log_event("error", error=f"인식 실패 {fn}: {e}")
                 seen[fp] = key
                 continue
             seen[fp] = key
             done.append(fp)
             print(f"🍞 {fn} | {ms:.0f}ms | {format_counts(counts) if counts else '빵 없음'}")
+            log_event(
+                "detected",
+                last_image=fn,
+                last_result={display_name(k): v for k, v in (counts or {}).items()},
+                last_result_en=dict(counts or {}),
+            )
             if send and counts:
                 send_fn(counts)
     return done
@@ -748,6 +1067,8 @@ def main(argv=None):
             f"⚠️ 감시 폴더를 만들지 못했어요: {WATCH} ({e})\n"
             "   Termux에서 termux-setup-storage 를 먼저 실행해 주세요."
         )
+        log_event("error", error=f"감시 폴더 생성 실패: {WATCH} ({e})",
+                  watch_dirs=watch_dir_status(WATCH, EXTRA_WATCH_DIRS))
         return 1
 
     # 시작 시 업데이트 확인 (실패해도 기존 파일로 계속)
@@ -765,12 +1086,16 @@ def main(argv=None):
             f"     · {HOME_MODEL}\n"
             "   (version.json의 model_url이 채워지면 자동으로 내려받아요.)"
         )
+        log_event("error", error="best.onnx 모델 파일 없음",
+                  watch_dirs=watch_dir_status(WATCH, EXTRA_WATCH_DIRS))
         return 1
 
     try:
         sess, inp_name, names = load_model(model_path)
     except Exception as e:
         print(f"⚠️ 모델을 불러오지 못했어요: {model_path}\n   {e}")
+        log_event("error", error=f"모델 로드 실패: {e}",
+                  watch_dirs=watch_dir_status(WATCH, EXTRA_WATCH_DIRS))
         return 1
     if names:
         print(f"✅ 모델 로드 완료 ({len(names)}종): {names}")
@@ -789,6 +1114,7 @@ def main(argv=None):
     if missing:
         print("   ↳ 없는 폴더라 건너뜀: " + ", ".join(missing))
     print(f"   기존 사진 {existing}장은 건너뜀 — 새로 들어온 사진만 인식")
+    log_event("startup", watch_dirs=watch_dir_status(WATCH, EXTRA_WATCH_DIRS))
 
     last_check = time.time()
     while True:
@@ -804,6 +1130,7 @@ def main(argv=None):
             trim_old(WATCH, KEEP_MAX, seen)
         except Exception as e:
             print(f"⚠️ 오류: {e}")
+            log_event("error", error=str(e))
         time.sleep(0.1)
 
 
