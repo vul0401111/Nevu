@@ -15,6 +15,8 @@
 · v1.0.4: IGNORE_CLASSES(campagne) 임시 제외 — 전송 대상에서 빼고 남는 빵이 없으면
   /reset도 보내지 않음. 개별 빵 전송 실패·타임아웃 시 중단하지 않고 다음 빵으로 계속 진행.
   콘솔 로그에는 한글 빵 이름(DISPLAY_NAMES) 표시(웹훅 URL은 영문 클래스 이름 그대로)
+· v1.0.5: 29종 3차 모델(3.0.0-29class-v3) 대응 — 새 클래스 8종의 한글 표시 이름 추가
+  (치즈퐁듀·초코칩스콘·초코바게트·초코휘낭시에·누텔라브라우니쿠키·플레인스콘·대파빵·고구마빵)
 
 사용법:
   python ~/bakery-pos-ai/pos_yolo.py              # 평소 실행 (감시 + 30분마다 업데이트 확인)
@@ -40,7 +42,7 @@ try:
 except ImportError:  # 설치 전 --help 등은 동작하도록
     requests = None
 
-VERSION = "1.0.4"
+VERSION = "1.0.5"
 
 # ── 경로 / 설정 ────────────────────────────────────────────────
 BASE_DIR = os.path.expanduser("~/bakery-pos-ai")
@@ -96,6 +98,14 @@ DISPLAY_NAMES = {
     "laugen_scone": "라우겐스콘",
     "vanilla_kouign_amann": "바닐라퀸아망",
     "morning_roll": "모닝빵",
+    "cheese_fondue": "치즈퐁듀",
+    "choco_scone": "초코칩스콘",
+    "choco_baguette": "초코바게트",
+    "choco_financier": "초코휘낭시에",
+    "nutella_brownie_cookie": "누텔라브라우니쿠키",
+    "plain_scone": "플레인스콘",
+    "green_onion_bread": "대파빵",
+    "sweet_potato_bread": "고구마빵",
 }
 
 UPDATE_URL = "https://vul0401111.github.io/Nevu/pos-ai/version.json"
