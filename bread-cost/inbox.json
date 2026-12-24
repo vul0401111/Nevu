@@ -1,54 +1,70 @@
 {
-  "rev": 2,
+  "rev": 3,
   "note": "2026-12-24 칠리세블락 소금빵 레시피 (대한제과기능장협회 세미나 교재 37쪽)",
   "ingredients": [
     {
       "id": "ing_bread_flour",
       "n": "아뻉드 프로페셔널 강력분",
-      "p": 0,
-      "q": 0
+      "p": 21970,
+      "q": 20000,
+      "src": "대체: 백설 강력1등 20kg 12/24",
+      "srcUrl": "https://price.enuri.com/catalog/1310644"
     },
     {
       "id": "ing_cake_flour",
       "n": "아뻉드 프로페셔널 박력분",
-      "p": 0,
-      "q": 0
+      "p": 17500,
+      "q": 20000,
+      "src": "대체: 곰표 케익전용분 1호 박력분 20kg 12/24",
+      "srcUrl": "https://www.momcooking.com/shop/shopdetail.html?branduid=3505101"
     },
     {
       "id": "ing_sugar",
       "n": "설탕",
-      "p": 0,
-      "q": 0
+      "p": 18070,
+      "q": 15000,
+      "src": "큐원 하얀설탕 15kg 12/24",
+      "srcUrl": "https://price.enuri.com/catalog/1048828"
     },
     {
       "id": "ing_salt",
       "n": "소금",
-      "p": 0,
-      "q": 0
+      "p": 17840,
+      "q": 20000,
+      "src": "한반도소금 꽃순이 꽃소금 20kg 12/24",
+      "srcUrl": "https://price.enuri.com/catalog/133986411"
     },
     {
       "id": "ing_dhpro",
       "n": "DH pro 개량제",
-      "p": 0,
-      "q": 0
+      "p": 2550,
+      "q": 500,
+      "src": "베이킹싸다구 DH PRO 500g 12/24",
+      "srcUrl": "https://bakingssadagu.com/product/%EB%8C%80%ED%95%9C%EC%A0%9C%EB%B6%84-%EC%95%84%EB%BA%91%EB%93%9C-dh-pro-500g-%EC%A0%9C%EB%B9%B5%EA%B0%9C%EB%9F%89%EC%A0%9C/299/"
     },
     {
       "id": "ing_yeast",
       "n": "고당용 이스트",
-      "p": 0,
-      "q": 0
+      "p": 47250,
+      "q": 5000,
+      "src": "쿠팡 사프 고당 이스트 골드 500g×10 12/20",
+      "srcUrl": "https://www.coupang.com/vp/products/7656501308?itemId=29212873404"
     },
     {
       "id": "ing_butter_fit",
       "n": "프랑스산 FIT 발효 버터",
-      "p": 0,
-      "q": 0
+      "p": 157000,
+      "q": 10000,
+      "src": "베이킹싸다구 FIT 핏버터 10kg 12/24",
+      "srcUrl": "https://bakingssadagu.com/product/fit-%ED%94%BC%ED%8A%B8-%ED%95%8F%EB%B2%84%ED%84%B0-%EB%B0%9C%ED%9A%A8-%EB%B2%84%ED%84%B0-%EC%B2%9C%EC%97%B0%EB%B2%84%ED%84%B0-5kg-x-2%EA%B0%9C10kg-%EC%95%84%EC%9D%B4%EC%8A%A4%EB%B0%95%EC%8A%A4%ED%8F%AC%ED%95%A8/24/"
     },
     {
       "id": "ing_milk_powder",
       "n": "분유",
-      "p": 0,
-      "q": 0
+      "p": 214000,
+      "q": 20000,
+      "src": "베이킹유통몰 매일유업 탈지분유 20kg 12/24",
+      "srcUrl": "https://bakingyutongmall.com/product/%ED%83%88%EC%A7%80%EB%B6%84%EC%9C%A0-20kg-%EB%A7%A4%EC%9D%BC%EC%9C%A0%EC%97%85%EA%B5%AD%EC%82%B0/1122/"
     },
     {
       "id": "ing_water",
@@ -59,20 +75,26 @@
     {
       "id": "ing_salted_butter",
       "n": "가염버터",
-      "p": 0,
-      "q": 0
+      "p": 17780,
+      "q": 1812,
+      "src": "다나와 커클랜드 가염버터 453g×4 12/23",
+      "srcUrl": "https://prod.danawa.com/info/?pcode=122492926"
     },
     {
       "id": "ing_whole_wheat",
       "n": "전립분",
-      "p": 0,
-      "q": 0
+      "p": 25500,
+      "q": 20000,
+      "src": "베이킹유통몰 맥선 전립분 20kg 12/24",
+      "srcUrl": "https://bakingyutongmall.com/product/%EB%A7%A5%EC%84%A0-%EB%B0%80%EA%B0%80%EB%A3%A8-%EC%A0%84%EB%A6%BD%EB%B6%8420kg-%EC%82%AC%EC%A1%B0%EB%8F%99%EC%95%84%EC%9B%90%EB%AF%B8%EA%B5%AD/533/"
     },
     {
       "id": "ing_butter",
       "n": "버터",
-      "p": 0,
-      "q": 0
+      "p": 125120,
+      "q": 10000,
+      "src": "11번가 마르켄 스위트크림버터 10kg 12/24",
+      "srcUrl": "https://www.11st.co.kr/products/9801475910"
     }
   ],
   "mixes": [
