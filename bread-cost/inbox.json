@@ -1,0 +1,138 @@
+{
+  "rev": 1,
+  "note": "2026-12-24 칠리세블락 소금빵 레시피 (대한제과기능장협회 세미나 교재 37쪽)",
+  "ingredients": [
+    {
+      "id": "ing_bread_flour",
+      "n": "아뻉드 프로페셔널 강력분",
+      "p": 0,
+      "q": 0
+    },
+    {
+      "id": "ing_cake_flour",
+      "n": "아뻉드 프로페셔널 박력분",
+      "p": 0,
+      "q": 0
+    },
+    {
+      "id": "ing_sugar",
+      "n": "설탕",
+      "p": 0,
+      "q": 0
+    },
+    {
+      "id": "ing_salt",
+      "n": "소금",
+      "p": 0,
+      "q": 0
+    },
+    {
+      "id": "ing_dhpro",
+      "n": "DH pro 개량제",
+      "p": 0,
+      "q": 0
+    },
+    {
+      "id": "ing_yeast",
+      "n": "고당용 이스트",
+      "p": 0,
+      "q": 0
+    },
+    {
+      "id": "ing_butter_fit",
+      "n": "프랑스산 FIT 발효 버터",
+      "p": 0,
+      "q": 0
+    },
+    {
+      "id": "ing_milk_powder",
+      "n": "분유",
+      "p": 0,
+      "q": 0
+    },
+    {
+      "id": "ing_water",
+      "n": "물",
+      "p": 0,
+      "q": 0
+    },
+    {
+      "id": "ing_salted_butter",
+      "n": "가염버터",
+      "p": 0,
+      "q": 0
+    }
+  ],
+  "mixes": [
+    {
+      "id": "mix_chilli_dough",
+      "n": "칠리세블락 소금빵 본반죽",
+      "k": "dough",
+      "rows": [
+        {
+          "i": "ing_bread_flour",
+          "g": 800
+        },
+        {
+          "i": "ing_cake_flour",
+          "g": 200
+        },
+        {
+          "i": "ing_sugar",
+          "g": 80
+        },
+        {
+          "i": "ing_salt",
+          "g": 20
+        },
+        {
+          "i": "ing_dhpro",
+          "g": 10
+        },
+        {
+          "i": "ing_yeast",
+          "g": 15
+        },
+        {
+          "i": "ing_butter_fit",
+          "g": 80
+        },
+        {
+          "i": "ing_milk_powder",
+          "g": 30
+        },
+        {
+          "i": "ing_water",
+          "g": 650
+        }
+      ]
+    },
+    {
+      "id": "mix_chilli_fill",
+      "n": "속 가염버터",
+      "k": "fill",
+      "rows": [
+        {
+          "i": "ing_salted_butter",
+          "g": 10
+        }
+      ]
+    }
+  ],
+  "products": [
+    {
+      "id": "prod_chilli_salt_bread",
+      "n": "칠리세블락 소금빵",
+      "d": "mix_chilli_dough",
+      "split": 80,
+      "batch": 1885,
+      "price": 0,
+      "fills": [
+        {
+          "m": "mix_chilli_fill",
+          "g": 10
+        }
+      ]
+    }
+  ]
+}
