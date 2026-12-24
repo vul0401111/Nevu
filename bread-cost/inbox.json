@@ -1,6 +1,6 @@
 {
-  "rev": 3,
-  "note": "2026-12-24 칠리세블락 소금빵 레시피 (대한제과기능장협회 세미나 교재 37쪽)",
+  "rev": 4,
+  "note": "2026-12-24 칠리세블락 소금빵·통밀식빵 레시피 + 재료 최저가 단가 (통밀식빵 카놀라유 180g·분할 450g 보완)",
   "ingredients": [
     {
       "id": "ing_bread_flour",
@@ -95,6 +95,14 @@
       "q": 10000,
       "src": "11번가 마르켄 스위트크림버터 10kg 12/24",
       "srcUrl": "https://www.11st.co.kr/products/9801475910"
+    },
+    {
+      "id": "ing_canola_oil",
+      "n": "카놀라유",
+      "p": 53100,
+      "q": 16560,
+      "src": "쉐프원 18L(약 16.56kg) 에누리 최저가 12/24",
+      "srcUrl": "https://price.enuri.com/catalog/51938091"
     }
   ],
   "mixes": [
@@ -182,6 +190,10 @@
           "g": 60
         },
         {
+          "i": "ing_canola_oil",
+          "g": 180
+        },
+        {
           "i": "ing_water",
           "g": 1200
         }
@@ -207,8 +219,8 @@
       "id": "prod_wholewheat_bread",
       "n": "통밀식빵",
       "d": "mix_wholewheat",
-      "split": 0,
-      "batch": 3520,
+      "split": 450,
+      "batch": 3700,
       "price": 0,
       "fills": []
     }
