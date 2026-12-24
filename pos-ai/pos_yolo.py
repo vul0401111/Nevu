@@ -10,6 +10,8 @@
   직속 이미지도 함께 감시하지만 **읽기 전용** — 이 폴더들의 파일은 절대 삭제하지 않음
 · v1.0.2: MacroDroid 클릭 타이밍 복원 — Session(keep-alive), /reset 뒤 0.2초 대기,
   빵마다 0.16초 간격, 전송 결과 한 줄 로그
+· v1.0.3: 21종 2차 모델(2.0.0-21class-v2) 대응 — MacroDroid 웹훅 별칭(MACRO_ALIASES:
+  egg_salt_bread → egg_salt) 적용, 감지 로그에는 원래 클래스 이름 유지
 
 사용법:
   python ~/bakery-pos-ai/pos_yolo.py              # 평소 실행 (감시 + 30분마다 업데이트 확인)
@@ -35,7 +37,7 @@ try:
 except ImportError:  # 설치 전 --help 등은 동작하도록
     requests = None
 
-VERSION = "1.0.2"
+VERSION = "1.0.3"
 
 # ── 경로 / 설정 ────────────────────────────────────────────────
 BASE_DIR = os.path.expanduser("~/bakery-pos-ai")
@@ -59,6 +61,11 @@ MACRO = "http://127.0.0.1:8080"
 SEND_MACRO = True
 RESET_DELAY_SEC = 0.2   # /reset 뒤 MacroDroid가 초기화를 마칠 시간
 ITEM_DELAY_SEC = 0.16   # 빵 클릭 1건당 간격 (원래 동작하던 스크립트와 동일)
+
+# 모델 클래스 이름 → 기존 MacroDroid 웹훅 이름표 매핑 (다를 때만 적는다)
+MACRO_ALIASES = {
+    "egg_salt_bread": "egg_salt",  # match existing MacroDroid webhook name
+}
 
 UPDATE_URL = "https://vul0401111.github.io/Nevu/pos-ai/version.json"
 UPDATE_CHECK_SEC = 1800  # 시작 시 1회 + 30분마다
@@ -551,15 +558,18 @@ def send_macro(counts, macro=None, sleep_sec=ITEM_DELAY_SEC, reset_sleep_sec=RES
         time.sleep(reset_sleep_sec)
 
         for name, cnt in counts.items():
+            target = MACRO_ALIASES.get(name, name)
+            if target != name:
+                print(f"🔁 MacroDroid 별칭 적용: {name} → /{target}")
             for _ in range(max(0, int(cnt))):
                 try:
-                    r = get(f"{macro}/{quote(str(name), safe='')}", timeout=2)
+                    r = get(f"{macro}/{quote(str(target), safe='')}", timeout=2)
                 except Exception as e:
-                    print(f"⚠️ MacroDroid 전송 실패 (/{name}): {e}")
+                    print(f"⚠️ MacroDroid 전송 실패 (/{target}): {e}")
                     print(f"⚠️ MacroDroid 전송 미완료: /reset + {sent_items}/{total_items}건만 성공")
                     return False
                 if r.status_code >= 400:
-                    print(f"⚠️ MacroDroid 전송 실패: /{name} → HTTP {r.status_code}")
+                    print(f"⚠️ MacroDroid 전송 실패: /{target} → HTTP {r.status_code}")
                     ok = False
                 else:
                     sent_items += 1
