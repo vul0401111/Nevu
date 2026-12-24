@@ -6,6 +6,8 @@
 · 결과를 MacroDroid 웹훅(http://127.0.0.1:8080/reset → /{빵이름})으로 전송
 · version.json을 확인해 pos_yolo.py / best.onnx를 SHA-256 검증 후 원자적 교체·자동 재시작
 · 오래된 사진은 WATCH 폴더 안에서만 최근 KEEP_MAX(50)장으로 자동 정리
+· v1.0.1: 예전 스크립트가 보던 DCIM/Camera·Pictures·Pictures/MacroDroid·Download 폴더의
+  직속 이미지도 함께 감시하지만 **읽기 전용** — 이 폴더들의 파일은 절대 삭제하지 않음
 
 사용법:
   python ~/bakery-pos-ai/pos_yolo.py              # 평소 실행 (감시 + 30분마다 업데이트 확인)
@@ -31,7 +33,7 @@ try:
 except ImportError:  # 설치 전 --help 등은 동작하도록
     requests = None
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 
 # ── 경로 / 설정 ────────────────────────────────────────────────
 BASE_DIR = os.path.expanduser("~/bakery-pos-ai")
@@ -39,7 +41,14 @@ HOME_MODEL = os.path.expanduser("~/best.onnx")  # 기존 설치 호환용
 SCRIPT_PATH = os.path.abspath(__file__)
 WATCH = "/sdcard/Pictures/BakeryPOS"
 KEEP_MAX = 50
-IMG_EXTS = (".jpg", ".jpeg", ".png")
+# 함께 감시하지만 절대 삭제·정리하지 않는 폴더 (읽기 전용)
+EXTRA_WATCH_DIRS = (
+    "/sdcard/DCIM/Camera",
+    "/sdcard/Pictures",
+    "/sdcard/Pictures/MacroDroid",
+    "/sdcard/Download",
+)
+IMG_EXTS = (".jpg", ".jpeg", ".png", ".webp")
 
 IMGSZ = 480
 CONF = 0.45
@@ -137,7 +146,87 @@ def resolve_model_path():
     return target
 
 
+# ── 감시 폴더 스캔 ──────────────────────────────────────────────
+_READ_WARNED = set()
+
+
+def watch_dirs(watch=WATCH, extra=EXTRA_WATCH_DIRS):
+    """감시 대상 폴더 목록: WATCH 먼저, 그다음 EXTRA (중복 제거)."""
+    dirs = [watch]
+    for d in extra or ():
+        if d and d not in dirs:
+            dirs.append(d)
+    return dirs
+
+
+def image_files(directory):
+    """directory의 직속 이미지 파일명 목록(정렬). 없으면 조용히 빈 목록.
+
+    하위 폴더는 재귀 스캔하지 않는다.
+    """
+    try:
+        names = []
+        with os.scandir(directory) as it:
+            for e in it:
+                if not e.name.lower().endswith(IMG_EXTS):
+                    continue
+                try:
+                    if not e.is_file():
+                        continue
+                except OSError:
+                    continue
+                names.append(e.name)
+        names.sort()
+        _READ_WARNED.discard(directory)
+        return names
+    except (FileNotFoundError, NotADirectoryError):
+        _READ_WARNED.discard(directory)
+        return []
+    except OSError as e:
+        if directory not in _READ_WARNED:
+            _READ_WARNED.add(directory)
+            print(f"⚠️ 감시 폴더 읽기 실패: {directory} ({e})")
+        return []
+
+
+def _mtime_ns(path):
+    try:
+        return os.stat(path).st_mtime_ns
+    except OSError:
+        return None
+
+
+def register_existing(seen, watch=WATCH, extra=EXTRA_WATCH_DIRS):
+    """시작 시점에 모든 감시 폴더에 이미 있던 사진을 seen(path→mtime_ns)에 등록.
+
+    Returns: 등록한 파일 수
+    """
+    count = 0
+    for d in watch_dirs(watch, extra):
+        for fn in image_files(d):
+            fp = os.path.join(d, fn)
+            key = _mtime_ns(fp)
+            if key is None:
+                continue
+            seen[fp] = key
+            count += 1
+    return count
+
+
 # ── 오래된 사진 정리 (WATCH 폴더 안에서만) ────────────────────────
+def _unsee(seen, path):
+    if seen is None:
+        return
+    if isinstance(seen, dict):
+        for k in [k for k in seen if k == path]:
+            seen.pop(k, None)
+        return
+    try:
+        seen.discard(path)
+    except AttributeError:
+        pass
+
+
 def trim_old(watch=WATCH, keep_max=KEEP_MAX, seen=None):
     """watch 폴더의 이미지 중 최신 keep_max장만 남기고 오래된 것 삭제.
 
@@ -171,8 +260,7 @@ def trim_old(watch=WATCH, keep_max=KEEP_MAX, seen=None):
         try:
             os.remove(path)
             removed.append(path)
-            if seen is not None:
-                seen.discard(path)
+            _unsee(seen, path)
         except OSError as e:
             print(f"⚠️ 오래된 사진 삭제 실패: {path} ({e})")
     if removed:
@@ -455,6 +543,48 @@ def send_macro(counts, macro=None, sleep_sec=0.08):
 
 
 # ── 메인 ───────────────────────────────────────────────────────
+def poll_once(
+    sess,
+    inp_name,
+    names,
+    seen,
+    watch=WATCH,
+    extra=EXTRA_WATCH_DIRS,
+    send=None,
+    detect_fn=None,
+    send_fn=None,
+):
+    """한 바퀴: 감시 폴더 전체에서 새(또는 갱신된) 사진만 인식해 MacroDroid로 전송.
+
+    seen은 path → mtime_ns dict. 이미 처리한 파일은 다시 보내지 않는다.
+    Returns: 이번에 처리한 파일 경로 목록
+    """
+    if send is None:
+        send = SEND_MACRO
+    detect_fn = detect_fn or detect
+    send_fn = send_fn or send_macro
+    done = []
+    for d in watch_dirs(watch, extra):
+        for fn in image_files(d):
+            fp = os.path.join(d, fn)
+            key = _mtime_ns(fp)
+            if key is None or seen.get(fp) == key:
+                continue
+            time.sleep(0.05)
+            try:
+                counts, ms = detect_fn(fp, sess, inp_name, names)
+            except Exception as e:
+                print(f"⚠️ 인식 실패 {fn}: {e}")
+                seen[fp] = key
+                continue
+            seen[fp] = key
+            done.append(fp)
+            print(f"🍞 {fn} | {ms:.0f}ms | {counts if counts else '빵 없음'}")
+            if send and counts:
+                send_fn(counts)
+    return done
+
+
 def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
 
@@ -512,17 +642,18 @@ def main(argv=None):
     else:
         print(f"✅ 모델 로드 완료 (클래스 이름 메타데이터 없음): {model_path}")
 
-    seen = set()
-    try:
-        for fn in os.listdir(WATCH):
-            if fn.lower().endswith(IMG_EXTS):
-                seen.add(os.path.join(WATCH, fn))
-    except OSError as e:
-        print(f"⚠️ 감시 폴더를 읽지 못했어요: {WATCH} ({e})")
+    seen = {}
+    existing = register_existing(seen, WATCH, EXTRA_WATCH_DIRS)
+    dirs = watch_dirs(WATCH, EXTRA_WATCH_DIRS)
+    active = [d for d in dirs if os.path.isdir(d)]
+    missing = [d for d in dirs if d not in active]
     print(
-        f"👀 감시 시작: {WATCH} "
-        f"(기존 사진 {len(seen)}장은 건너뜀 — 새로 들어온 사진만 인식)"
+        "👀 감시 시작 (BakeryPOS 50장 유지, 나머지 삭제 안 함): "
+        + ", ".join(active)
     )
+    if missing:
+        print("   ↳ 없는 폴더라 건너뜀: " + ", ".join(missing))
+    print(f"   기존 사진 {existing}장은 건너뜀 — 새로 들어온 사진만 인식")
 
     last_check = time.time()
     while True:
@@ -533,28 +664,8 @@ def main(argv=None):
                 if s_upd or m_upd:
                     restart_self()
 
-            try:
-                files_now = [f for f in os.listdir(WATCH) if f.lower().endswith(IMG_EXTS)]
-            except OSError as e:
-                print(f"⚠️ 감시 폴더 읽기 실패: {e}")
-                files_now = []
-
-            for fn in sorted(files_now):
-                fp = os.path.join(WATCH, fn)
-                if fp in seen:
-                    continue
-                time.sleep(0.05)
-                try:
-                    counts, ms = detect(fp, sess, inp_name, names)
-                except Exception as e:
-                    print(f"⚠️ 인식 실패 {fn}: {e}")
-                    seen.add(fp)
-                    continue
-                seen.add(fp)
-                print(f"🍞 {fn} | {ms:.0f}ms | {counts if counts else '빵 없음'}")
-                if SEND_MACRO and counts:
-                    send_macro(counts)
-
+            poll_once(sess, inp_name, names, seen, WATCH, EXTRA_WATCH_DIRS)
+            # 오래된 사진 정리는 BakeryPOS(WATCH) 폴더에서만 — EXTRA_WATCH_DIRS는 절대 삭제 안 함
             trim_old(WATCH, KEEP_MAX, seen)
         except Exception as e:
             print(f"⚠️ 오류: {e}")
