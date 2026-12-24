@@ -1,5 +1,5 @@
 {
-  "rev": 1,
+  "rev": 2,
   "note": "2026-12-24 칠리세블락 소금빵 레시피 (대한제과기능장협회 세미나 교재 37쪽)",
   "ingredients": [
     {
@@ -61,6 +61,18 @@
       "n": "가염버터",
       "p": 0,
       "q": 0
+    },
+    {
+      "id": "ing_whole_wheat",
+      "n": "전립분",
+      "p": 0,
+      "q": 0
+    },
+    {
+      "id": "ing_butter",
+      "n": "버터",
+      "p": 0,
+      "q": 0
     }
   ],
   "mixes": [
@@ -117,6 +129,41 @@
           "g": 10
         }
       ]
+    },
+    {
+      "id": "mix_wholewheat",
+      "n": "통밀식빵 반죽",
+      "k": "dough",
+      "rows": [
+        {
+          "i": "ing_bread_flour",
+          "g": 1640
+        },
+        {
+          "i": "ing_whole_wheat",
+          "g": 360
+        },
+        {
+          "i": "ing_sugar",
+          "g": 150
+        },
+        {
+          "i": "ing_salt",
+          "g": 30
+        },
+        {
+          "i": "ing_yeast",
+          "g": 80
+        },
+        {
+          "i": "ing_butter",
+          "g": 60
+        },
+        {
+          "i": "ing_water",
+          "g": 1200
+        }
+      ]
     }
   ],
   "products": [
@@ -133,6 +180,15 @@
           "g": 10
         }
       ]
+    },
+    {
+      "id": "prod_wholewheat_bread",
+      "n": "통밀식빵",
+      "d": "mix_wholewheat",
+      "split": 0,
+      "batch": 3520,
+      "price": 0,
+      "fills": []
     }
   ]
 }
