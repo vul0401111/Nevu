@@ -1397,14 +1397,18 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
   object-fit: contain;
   border-radius: 10px;
 }
-.chat-lightbox-close {
+.chat-lightbox-actions {
   position: absolute;
   top: calc(12px + env(safe-area-inset-top));
   right: 12px;
+  z-index: 1;
+  display: flex;
+  gap: 8px;
+}
+.chat-lightbox-close,
+.chat-lightbox-save {
   appearance: none;
   border: none;
-  background: rgba(255, 255, 255, .18);
-  color: #fff;
   height: 40px;
   padding: 0 16px;
   border-radius: 999px;
@@ -1413,7 +1417,29 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
   font-family: inherit;
   cursor: pointer;
 }
-.chat-lightbox-close:active { transform: scale(.96); }
+.chat-lightbox-close { background: rgba(255, 255, 255, .18); color: #fff; }
+.chat-lightbox-save { background: #fff; color: #111; }
+.chat-lightbox-close:active,
+.chat-lightbox-save:active { transform: scale(.96); }
+.chat-lightbox-status {
+  position: absolute;
+  left: 50%;
+  bottom: calc(16px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 1;
+  max-width: calc(100% - 24px);
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .2);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  text-align: center;
+  word-break: break-all;
+  pointer-events: none;
+}
+.chat-lightbox-status:empty { display: none; }
+.chat-lightbox-status.err { background: rgba(220, 38, 38, .85); }
 </style>
 </head>
 <body>
@@ -1613,8 +1639,12 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
 </div>
 
 <div class="chat-lightbox" id="chatLightbox" role="dialog" aria-modal="true" aria-label="사진 크게 보기" aria-hidden="true">
-  <button type="button" class="chat-lightbox-close" id="chatLightboxClose">닫기</button>
+  <div class="chat-lightbox-actions">
+    <button type="button" class="chat-lightbox-save" id="chatLightboxSave">저장</button>
+    <button type="button" class="chat-lightbox-close" id="chatLightboxClose">닫기</button>
+  </div>
   <img id="chatLightboxImg" alt="채팅 사진">
+  <div class="chat-lightbox-status" id="chatLightboxStatus" role="status" aria-live="polite"></div>
 </div>
 
 <script>
@@ -4113,7 +4143,7 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
           photo.src = m.image;
           photo.alt = '채팅 사진';
           photo.decoding = 'async';
-          photo.onclick = (ev) => { ev.stopPropagation(); openChatLightbox(m.image); };
+          photo.onclick = (ev) => { ev.stopPropagation(); openChatLightbox(m.image, m.ts); };
           bubble.appendChild(photo);
           if (hasTxt) {
             const cap = document.createElement('div');
@@ -4522,28 +4552,20 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
       if (fi) fi.value = '';
     }
   }
-  /* 저장 버튼: 앱 안(AlbaAndroid.saveChatFile)에서는 Downloads 폴더에 바로 저장하고, 브라우저에서는 blob 다운로드 */
-  function downloadChatFile(m) {
-    if (!m || !isValidChatFile(m.fileData)) {
-      setChatNotice('만료된 파일은 저장할 수 없어요.', true);
-      return;
-    }
-    const name = sanitizeChatFileName(m.fileName);
-    const mime = chatFileMimeFromData(m.fileData) || 'application/octet-stream';
-    const comma = m.fileData.indexOf(',');
-    const b64 = comma >= 0 ? m.fileData.slice(comma + 1) : '';
-    if (!b64) {
-      setChatNotice('파일을 저장하지 못했어요. 다시 시도해 주세요.', true);
-      return;
-    }
-    try {
-      if (window.AlbaAndroid && typeof window.AlbaAndroid.saveChatFile === 'function') {
+  /* data URL을 파일로 저장: 앱 안(AlbaAndroid.saveChatFile)에서는 Downloads 폴더에 바로 저장하고, 브라우저에서는 blob 다운로드.
+     성공하면 true, 실패하면 false를 돌려준다(안내 문구는 호출한 쪽에서 띄운다). */
+  function saveDataUrlFile(name, dataUrl) {
+    if (typeof dataUrl !== 'string') return false;
+    const mime = chatFileMimeFromData(dataUrl) || 'application/octet-stream';
+    const comma = dataUrl.indexOf(',');
+    const b64 = comma >= 0 ? dataUrl.slice(comma + 1) : '';
+    if (!b64) return false;
+    if (window.AlbaAndroid && typeof window.AlbaAndroid.saveChatFile === 'function') {
+      try {
         const res = window.AlbaAndroid.saveChatFile(name, mime, b64);
-        if (res === 'ok') setChatNotice('파일을 저장했어요 · ' + name);
-        else setChatNotice('파일을 저장하지 못했어요. 다시 시도해 주세요.', true);
-        return;
-      }
-    } catch (e) {}
+        return res === 'ok';
+      } catch (e) {}
+    }
     try {
       const bin = atob(b64);
       const bytes = new Uint8Array(bin.length);
@@ -4558,17 +4580,61 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
       a.click();
       a.remove();
       setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) {} }, 4000);
-      setChatNotice('파일을 저장했어요 · ' + name);
+      return true;
     } catch (e) {
-      setChatNotice('파일을 저장하지 못했어요. 다시 시도해 주세요.', true);
+      return false;
     }
   }
-  function openChatLightbox(src) {
+  /* 저장 버튼: 앱 안(AlbaAndroid.saveChatFile)에서는 Downloads 폴더에 바로 저장하고, 브라우저에서는 blob 다운로드 */
+  function downloadChatFile(m) {
+    if (!m || !isValidChatFile(m.fileData)) {
+      setChatNotice('만료된 파일은 저장할 수 없어요.', true);
+      return;
+    }
+    const name = sanitizeChatFileName(m.fileName);
+    if (saveDataUrlFile(name, m.fileData)) setChatNotice('파일을 저장했어요 · ' + name);
+    else setChatNotice('파일을 저장하지 못했어요. 다시 시도해 주세요.', true);
+  }
+  /* 채팅 사진 저장 파일명: bakery-chat-YYYYMMDD-HHMMSS.jpg (MIME에 맞춰 .jpg/.png/.webp) */
+  function chatPhotoFileName(ts, src) {
+    const d = new Date(Number(ts) || Date.now());
+    const p = n => (n < 10 ? '0' : '') + n;
+    const stamp = d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
+    const mime = chatFileMimeFromData(src);
+    const ext = mime === 'image/png' ? 'png' : (mime === 'image/webp' ? 'webp' : 'jpg');
+    return 'bakery-chat-' + stamp + '.' + ext;
+  }
+  /* 라이트박스에서 저장한 사진의 data URL·타임스탬프 */
+  let chatLightboxPhoto = null;
+  function setChatLightboxStatus(text, isError) {
+    const st = document.getElementById('chatLightboxStatus');
+    if (!st) return;
+    st.textContent = text || '';
+    st.className = 'chat-lightbox-status' + (isError ? ' err' : '');
+  }
+  function saveChatLightboxPhoto() {
+    if (!chatLightboxPhoto || !isValidChatImage(chatLightboxPhoto.src)) {
+      setChatLightboxStatus('사진을 저장하지 못했어요. 다시 시도해 주세요.', true);
+      setChatNotice('사진을 저장하지 못했어요. 다시 시도해 주세요.', true);
+      return;
+    }
+    const name = chatPhotoFileName(chatLightboxPhoto.ts, chatLightboxPhoto.src);
+    if (saveDataUrlFile(name, chatLightboxPhoto.src)) {
+      setChatLightboxStatus('사진을 저장했어요 · ' + name);
+      setChatNotice('사진을 저장했어요 · ' + name);
+    } else {
+      setChatLightboxStatus('사진을 저장하지 못했어요. 다시 시도해 주세요.', true);
+      setChatNotice('사진을 저장하지 못했어요. 다시 시도해 주세요.', true);
+    }
+  }
+  function openChatLightbox(src, ts) {
     if (!isValidChatImage(src)) return;
     const box = document.getElementById('chatLightbox');
     const img = document.getElementById('chatLightboxImg');
     if (!box || !img) return;
+    chatLightboxPhoto = { src: src, ts: Number(ts) || Date.now() };
     img.src = src;
+    setChatLightboxStatus('');
     box.classList.add('open');
     box.setAttribute('aria-hidden', 'false');
   }
@@ -4576,9 +4642,11 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
     const box = document.getElementById('chatLightbox');
     const img = document.getElementById('chatLightboxImg');
     if (!box) return;
+    chatLightboxPhoto = null;
     box.classList.remove('open');
     box.setAttribute('aria-hidden', 'true');
     if (img) img.removeAttribute('src');
+    setChatLightboxStatus('');
   }
 
   async function refreshChatNow() {
@@ -4732,7 +4800,8 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
     else sendChatFile(f);
     try { e.target.value = ''; } catch (err) {}
   });
-  document.getElementById('chatLightboxClose').onclick = () => { closeChatLightbox(); };
+  document.getElementById('chatLightboxSave').onclick = (ev) => { ev.stopPropagation(); saveChatLightboxPhoto(); };
+  document.getElementById('chatLightboxClose').onclick = (ev) => { ev.stopPropagation(); closeChatLightbox(); };
   document.getElementById('chatLightbox').addEventListener('click', (e) => {
     if (e.target === e.currentTarget) closeChatLightbox();
   });
