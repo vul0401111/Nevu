@@ -21,6 +21,8 @@
   시작·감지·MacroDroid 전송 결과·오류·하트비트와 최근 콘솔 로그 20줄을 백그라운드 스레드로
   PUT 업로드(타임아웃 3초, 실패해도 본업은 계속). log_url.txt 가 없으면 아무 것도 하지 않음.
   (공개 저장소에 DB 주소·방 코드를 넣지 않기 위한 분리 설정)
+· v1.0.7: 31종 4차 모델(4.0.0-31class-v4) 대응 — 새 클래스 2종의 한글 표시 이름 추가
+  (생크림소금빵·명란소금빵)
 
 사용법:
   python ~/bakery-pos-ai/pos_yolo.py              # 평소 실행 (감시 + 30분마다 업데이트 확인)
@@ -49,7 +51,7 @@ try:
 except ImportError:  # 설치 전 --help 등은 동작하도록
     requests = None
 
-VERSION = "1.0.6"
+VERSION = "1.0.7"
 
 # ── 경로 / 설정 ────────────────────────────────────────────────
 BASE_DIR = os.path.expanduser("~/bakery-pos-ai")
@@ -113,6 +115,8 @@ DISPLAY_NAMES = {
     "plain_scone": "플레인스콘",
     "green_onion_bread": "대파빵",
     "sweet_potato_bread": "고구마빵",
+    "cream_salt_bread": "생크림소금빵",
+    "mentai_salt_bread": "명란소금빵",
 }
 
 UPDATE_URL = "https://vul0401111.github.io/Nevu/pos-ai/version.json"
