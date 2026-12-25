@@ -25,7 +25,7 @@
   (생크림소금빵·명란소금빵)
 · v1.0.8: 빵 사진 자동 업로드(선택) — log_url.txt 의 형제 경로(.../posPhotos)를 자동 파생해
   추론 직후 사진(긴 변 960px·품질 75 JPEG)과 인식 결과(counts·confs·min_conf·model_version·ts)를
-  백그라운드 스레드로 PUT 업로드(타임아웃 5초). 시작 때 쌓인 사진은 최신 30장까지 1.5초 간격으로
+  백그라운드 스레드로 PUT 업로드(타임아웃 5초). 시작 때 쌓인 사진은 최신 50장까지 1.5초 간격으로
   백필하고, uploaded_photos.json 으로 중복 업로드를 막는다. log_url.txt·photo_url.txt 가 없으면
   아무 것도 올리지 않고 조용히 꺼짐(공개 저장소에 DB 주소·방 코드를 넣지 않기 위한 분리 설정).
 
@@ -59,7 +59,7 @@ try:
 except ImportError:  # 설치 전 --help 등은 동작하도록
     requests = None
 
-VERSION = "1.0.8"
+VERSION = "1.0.9"
 SCRIPT_VERSION = VERSION
 
 # ── 경로 / 설정 ────────────────────────────────────────────────
@@ -153,7 +153,7 @@ PHOTO_MAX_EDGE = 960            # 올릴 JPEG 의 긴 변 최대 길이(px)
 PHOTO_JPEG_QUALITY = 75         # JPEG 품질
 PHOTO_ORIGINAL_MAX_BYTES = 200 * 1024  # 리사이즈 실패 시 원본 그대로 올려도 되는 최대 크기
 PHOTO_UPLOAD_TIMEOUT = 5        # 사진 PUT 타임아웃(초)
-PHOTO_BACKFILL_MAX = 30         # 기동 시 백필하는 기존 사진 최대 장수
+PHOTO_BACKFILL_MAX = 50         # 기동 시 백필하는 기존 사진 최대 장수
 PHOTO_BACKFILL_INTERVAL_SEC = 1.5  # 백필 사진 사이 간격(초) — 1~2초 사이
 PHOTO_RETRY_DELAY_SEC = 5.0     # 실시간 업로드 실패 시 재시도 전 대기(초) × 시도 횟수
 PHOTO_MAX_ATTEMPTS = 3          # 업로드 최대 시도 횟수
@@ -1780,7 +1780,7 @@ def main(argv=None):
     print(f"   기존 사진 {existing}장은 건너뜀 — 새로 들어온 사진만 인식")
     log_event("startup", watch_dirs=watch_dir_status(WATCH, EXTRA_WATCH_DIRS))
 
-    # v1.0.8: 쌓인 사진 백필(최신 30장, 1.5초 간격) + 신규 촬영 사진 실시간 업로드 시작
+    # v1.0.8: 쌓인 사진 백필(최신 50장, 1.5초 간격) + 신규 촬영 사진 실시간 업로드 시작
     # (log_url.txt·photo_url.txt 가 없으면 아무 것도 올리지 않고 조용히 꺼짐)
     try:
         queued = start_photo_uploader(backfill=True, watch=WATCH, extra=EXTRA_WATCH_DIRS)
