@@ -28,6 +28,12 @@
   백그라운드 스레드로 PUT 업로드(타임아웃 5초). 시작 때 쌓인 사진은 최신 50장까지 1.5초 간격으로
   백필하고, uploaded_photos.json 으로 중복 업로드를 막는다. log_url.txt·photo_url.txt 가 없으면
   아무 것도 올리지 않고 조용히 꺼짐(공개 저장소에 DB 주소·방 코드를 넣지 않기 위한 분리 설정).
+· v1.0.10: 업로드 성공 확인 후 원본 자동 삭제(DELETE_AFTER_UPLOAD, 기본 켬)
+  — Firebase PUT 이 HTTP 200/204 로 확정 성공하고 uploaded_photos.json 기록까지 끝난 뒤에만
+  원본 1장을 지운다. 실시간(live) 사진은 감시 폴더 어디서든, 기동 백필(backfill) 사진은
+  /DCIM/Camera 바로 아래에 있던 빵 사진만 지운다(Download·Pictures·MacroDroid 의 다른 파일 보호).
+  업로드 실패·네트워크 오류·log_url.txt/photo_url.txt 없음 → 절대 지우지 않음.
+  끄려면 실행 인자 --no-delete-after-upload 또는 DELETE_AFTER_UPLOAD = False.
 
 사용법:
   python ~/bakery-pos-ai/pos_yolo.py                    # 평소 실행 (감시 + 30분마다 업데이트 확인)
@@ -59,7 +65,7 @@ try:
 except ImportError:  # 설치 전 --help 등은 동작하도록
     requests = None
 
-VERSION = "1.0.9"
+VERSION = "1.0.10"
 SCRIPT_VERSION = VERSION
 
 # ── 경로 / 설정 ────────────────────────────────────────────────
@@ -68,7 +74,8 @@ HOME_MODEL = os.path.expanduser("~/best.onnx")  # 기존 설치 호환용
 SCRIPT_PATH = os.path.abspath(__file__)
 WATCH = "/sdcard/Pictures/BakeryPOS"
 KEEP_MAX = 50
-# 함께 감시하지만 절대 삭제·정리하지 않는 폴더 (읽기 전용)
+# 함께 감시하는 폴더 — WATCH 처럼 50장 정리(trim_old)는 하지 않고, 업로드 성공이 확인된
+# 사진만 정리한다(v1.0.10: 백필 삭제는 /DCIM/Camera 바로 아래 파일로 한정)
 EXTRA_WATCH_DIRS = (
     "/sdcard/DCIM/Camera",
     "/sdcard/Pictures",
@@ -157,12 +164,18 @@ PHOTO_BACKFILL_MAX = 50         # 기동 시 백필하는 기존 사진 최대 �
 PHOTO_BACKFILL_INTERVAL_SEC = 1.5  # 백필 사진 사이 간격(초) — 1~2초 사이
 PHOTO_RETRY_DELAY_SEC = 5.0     # 실시간 업로드 실패 시 재시도 전 대기(초) × 시도 횟수
 PHOTO_MAX_ATTEMPTS = 3          # 업로드 최대 시도 횟수
+# ── 업로드 성공 후 원본 자동 삭제 (v1.0.10) ──────────────────────
+DELETE_AFTER_UPLOAD = True       # False 면 업로드해도 원본을 절대 지우지 않음 (--no-delete-after-upload)
+DELETE_OK_STATUSES = ("200", "204")  # 이 응답 코드로 확정 성공했을 때만 삭제
+# 기동 백필(backfill) 사진은 이 경로(마지막 두 폴더 이름) 바로 아래일 때만 삭제한다
+DELETE_BACKFILL_DIR_TAILS = (("DCIM", "Camera"),)
 
 USAGE = """사용법:
   python ~/bakery-pos-ai/pos_yolo.py                    평소 실행 (사진 감시 + 자동 업데이트)
   python ~/bakery-pos-ai/pos_yolo.py --check-only       업데이트 상태만 확인 (파일 변경 없음)
   python ~/bakery-pos-ai/pos_yolo.py --update-now       업데이트를 지금 적용하고 종료
   python ~/bakery-pos-ai/pos_yolo.py --upload-photos-now  쌓인 빵 사진을 지금 올리고 종료
+  python ~/bakery-pos-ai/pos_yolo.py --no-delete-after-upload  업로드해도 원본을 지우지 않음
   python ~/bakery-pos-ai/pos_yolo.py --version          버전 출력
 """
 
@@ -454,6 +467,7 @@ _PHOTO_STATS = {
     "last_error": "",
     "last_upload_at": "",
     "last_status": "",
+    "deleted": 0,
 }
 
 
@@ -759,8 +773,54 @@ def _photo_retry_or_give_up(task, file_key, reason):
     return False
 
 
+def _photo_backfill_deletable(path):
+    """기동 백필(backfill) 사진을 지워도 되는 경로인지 — /DCIM/Camera 바로 아래 직계 사진만."""
+    try:
+        p = os.path.normpath(str(path or ""))
+    except Exception:
+        return False
+    if not p:
+        return False
+    parent = os.path.dirname(p)
+    parts = [seg for seg in parent.replace("\\", "/").split("/") if seg]
+    tail = tuple(parts[-2:])
+    return tail in DELETE_BACKFILL_DIR_TAILS
+
+
+def _photo_delete_allowed(task, path, status):
+    """원본 삭제 조건: DELETE_AFTER_UPLOAD 켬 + PUT 200/204 + (live 이거나 backfill 이고 DCIM/Camera)."""
+    if not DELETE_AFTER_UPLOAD or not path:
+        return False
+    if str(status) not in DELETE_OK_STATUSES:
+        return False
+    src = (task.get("source") or "live")
+    if src == "live":
+        return True
+    if src == "backfill":
+        return _photo_backfill_deletable(path)
+    return False
+
+
+def _delete_uploaded_original(task, path, status):
+    """업로드가 확정된 사진 1장의 원본을 지운다. 이미 없으면 조용히, 실패해도 예외를 밖으로 던지지 않음."""
+    if not _photo_delete_allowed(task, path, status):
+        return False
+    fn = os.path.basename(str(path)) or str(task.get("filename") or "")
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        return False
+    except OSError as e:
+        print(f"⚠️ 원본 삭제 실패(무시): {fn} ({e})")
+        return False
+    with _PHOTO_LOCK:
+        _PHOTO_STATS["deleted"] = _PHOTO_STATS.get("deleted", 0) + 1
+    print(f"🗑️ 원본 정리 완료(업로드 확인): {fn}")
+    return True
+
+
 def _process_photo_task(task):
-    """사진 1장: 리사이즈 → JSON 문서 → PUT → uploaded_photos.json 기록. 실패 시 재시도 예약."""
+    """사진 1장: 리사이즈 → JSON 문서 → PUT → uploaded_photos.json 기록 → (확정 성공 시) 원본 삭제."""
     file_key = task.get("file_key") or ""
     base = photo_base_url()
     path = task.get("path") or ""
@@ -809,6 +869,7 @@ def _process_photo_task(task):
             "ts": doc["ts"],
             "source": task.get("source") or "live",
         }
+        saved = False
         with _PHOTO_LOCK:
             _load_photo_state()
             _PHOTO_STATE["photos"][sha1_12] = entry
@@ -819,9 +880,15 @@ def _process_photo_task(task):
             _PHOTO_STATS["last_error"] = ""
             _PHOTO_STATS["last_upload_at"] = doc["ts"]
             _PHOTO_STATS["last_status"] = str(status)
-            _save_photo_state()
+            saved = _save_photo_state()
         label = "기존" if (task.get("source") or "live") == "backfill" else "실시간"
         print(f"📷 사진 업로드 완료({label}): {task.get('filename')} → {len(jpeg) // 1024}KB")
+        # v1.0.10: PUT 200/204 확정 성공 + 기록 저장까지 끝난 뒤에만 원본 1장 삭제
+        if saved:
+            try:
+                _delete_uploaded_original(task, path, status)
+            except Exception as e:
+                print(f"⚠️ 원본 삭제 처리 오류(무시): {e}")
         return True
     return _photo_retry_or_give_up(task, file_key, f"{status}")
 
@@ -1696,7 +1763,12 @@ def poll_once(
 
 
 def main(argv=None):
+    global DELETE_AFTER_UPLOAD
     args = list(sys.argv[1:] if argv is None else argv)
+
+    if "--no-delete-after-upload" in args:
+        # v1.0.10: 업로드 성공 후 원본 삭제를 끈다(기본은 켬)
+        DELETE_AFTER_UPLOAD = False
 
     if "--help" in args or "-h" in args:
         print(USAGE)
@@ -1772,12 +1844,17 @@ def main(argv=None):
     active = [d for d in dirs if os.path.isdir(d)]
     missing = [d for d in dirs if d not in active]
     print(
-        "👀 감시 시작 (BakeryPOS 50장 유지, 나머지 삭제 안 함): "
+        "👀 감시 시작 (업로드 성공 확인된 사진만 원본 정리, BakeryPOS 50장 유지): "
         + ", ".join(active)
     )
     if missing:
         print("   ↳ 없는 폴더라 건너뜀: " + ", ".join(missing))
     print(f"   기존 사진 {existing}장은 건너뜀 — 새로 들어온 사진만 인식")
+    print(
+        "   원본 자동 삭제: "
+        + ("켬 (실시간 사진 전체 + DCIM/Camera 백필, PUT 200/204 + 기록 저장 후)"
+           if DELETE_AFTER_UPLOAD else "끔 (--no-delete-after-upload)")
+    )
     log_event("startup", watch_dirs=watch_dir_status(WATCH, EXTRA_WATCH_DIRS))
 
     # v1.0.8: 쌓인 사진 백필(최신 50장, 1.5초 간격) + 신규 촬영 사진 실시간 업로드 시작
@@ -1804,7 +1881,7 @@ def main(argv=None):
                     restart_self()
 
             poll_once(sess, inp_name, names, seen, WATCH, EXTRA_WATCH_DIRS)
-            # 오래된 사진 정리는 BakeryPOS(WATCH) 폴더에서만 — EXTRA_WATCH_DIRS는 절대 삭제 안 함
+            # 오래된 사진 정리는 BakeryPOS(WATCH) 폴더에서만 — EXTRA_WATCH_DIRS 는 업로드 성공 사진만 정리
             trim_old(WATCH, KEEP_MAX, seen)
         except Exception as e:
             print(f"⚠️ 오류: {e}")
