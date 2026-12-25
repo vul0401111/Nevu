@@ -23,25 +23,33 @@
   (공개 저장소에 DB 주소·방 코드를 넣지 않기 위한 분리 설정)
 · v1.0.7: 31종 4차 모델(4.0.0-31class-v4) 대응 — 새 클래스 2종의 한글 표시 이름 추가
   (생크림소금빵·명란소금빵)
+· v1.0.8: 빵 사진 자동 업로드(선택) — log_url.txt 의 형제 경로(.../posPhotos)를 자동 파생해
+  추론 직후 사진(긴 변 960px·품질 75 JPEG)과 인식 결과(counts·confs·min_conf·model_version·ts)를
+  백그라운드 스레드로 PUT 업로드(타임아웃 5초). 시작 때 쌓인 사진은 최신 30장까지 1.5초 간격으로
+  백필하고, uploaded_photos.json 으로 중복 업로드를 막는다. log_url.txt·photo_url.txt 가 없으면
+  아무 것도 올리지 않고 조용히 꺼짐(공개 저장소에 DB 주소·방 코드를 넣지 않기 위한 분리 설정).
 
 사용법:
-  python ~/bakery-pos-ai/pos_yolo.py              # 평소 실행 (감시 + 30분마다 업데이트 확인)
-  python ~/bakery-pos-ai/pos_yolo.py --check-only # 업데이트 상태만 확인 (파일 변경 없음)
-  python ~/bakery-pos-ai/pos_yolo.py --update-now # 지금 업데이트 적용 (카메라 루프 없이 종료)
+  python ~/bakery-pos-ai/pos_yolo.py                    # 평소 실행 (감시 + 30분마다 업데이트 확인)
+  python ~/bakery-pos-ai/pos_yolo.py --check-only       # 업데이트 상태만 확인 (파일 변경 없음)
+  python ~/bakery-pos-ai/pos_yolo.py --update-now       # 지금 업데이트 적용 (카메라 루프 없이 종료)
+  python ~/bakery-pos-ai/pos_yolo.py --upload-photos-now  # 쌓인 빵 사진을 지금 올리고 종료
   python ~/bakery-pos-ai/pos_yolo.py --version
 """
 
 import ast
+import base64
 import collections
 import datetime
 import hashlib
+import io
 import json
 import os
 import sys
 import threading
 import time
 import warnings
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit, urlunsplit
 
 # Termux(android)의 무해한 UserWarning 억제
 warnings.filterwarnings("ignore", category=UserWarning)
@@ -51,7 +59,8 @@ try:
 except ImportError:  # 설치 전 --help 등은 동작하도록
     requests = None
 
-VERSION = "1.0.7"
+VERSION = "1.0.8"
+SCRIPT_VERSION = VERSION
 
 # ── 경로 / 설정 ────────────────────────────────────────────────
 BASE_DIR = os.path.expanduser("~/bakery-pos-ai")
@@ -134,11 +143,27 @@ LOG_TAIL_MAX = 20         # tail_lines 에 담는 최근 콘솔 로그 줄 수
 LOG_EVENTS_MAX = 20       # events 에 담는 최근 이벤트 수
 LOG_ERROR_DEDUPE_SEC = 15  # 같은 오류가 반복될 때 업로드 폭주 방지
 
+# ── 빵 사진 자동 업로드 (v1.0.8, 선택) ───────────────────────────
+# ~/bakery-pos-ai/log_url.txt 의 형제 경로(.../posPhotos)를 자동 파생해 쓴다.
+# ~/bakery-pos-ai/photo_url.txt 가 있으면 그 주소를 우선한다. 둘 다 없으면 조용히 꺼짐.
+PHOTO_URL_FILE = os.path.join(BASE_DIR, "photo_url.txt")
+PHOTO_STATE_FILE = os.path.join(BASE_DIR, "uploaded_photos.json")
+PHOTO_PREFIX = "posPhotos"      # 사진 컬렉션 경로 이름(비공개 설정 파일에서 파생되는 형제 경로)
+PHOTO_MAX_EDGE = 960            # 올릴 JPEG 의 긴 변 최대 길이(px)
+PHOTO_JPEG_QUALITY = 75         # JPEG 품질
+PHOTO_ORIGINAL_MAX_BYTES = 200 * 1024  # 리사이즈 실패 시 원본 그대로 올려도 되는 최대 크기
+PHOTO_UPLOAD_TIMEOUT = 5        # 사진 PUT 타임아웃(초)
+PHOTO_BACKFILL_MAX = 30         # 기동 시 백필하는 기존 사진 최대 장수
+PHOTO_BACKFILL_INTERVAL_SEC = 1.5  # 백필 사진 사이 간격(초) — 1~2초 사이
+PHOTO_RETRY_DELAY_SEC = 5.0     # 실시간 업로드 실패 시 재시도 전 대기(초) × 시도 횟수
+PHOTO_MAX_ATTEMPTS = 3          # 업로드 최대 시도 횟수
+
 USAGE = """사용법:
-  python ~/bakery-pos-ai/pos_yolo.py                 평소 실행 (사진 감시 + 자동 업데이트)
-  python ~/bakery-pos-ai/pos_yolo.py --check-only    업데이트 상태만 확인 (파일 변경 없음)
-  python ~/bakery-pos-ai/pos_yolo.py --update-now    업데이트를 지금 적용하고 종료
-  python ~/bakery-pos-ai/pos_yolo.py --version       버전 출력
+  python ~/bakery-pos-ai/pos_yolo.py                    평소 실행 (사진 감시 + 자동 업데이트)
+  python ~/bakery-pos-ai/pos_yolo.py --check-only       업데이트 상태만 확인 (파일 변경 없음)
+  python ~/bakery-pos-ai/pos_yolo.py --update-now       업데이트를 지금 적용하고 종료
+  python ~/bakery-pos-ai/pos_yolo.py --upload-photos-now  쌓인 빵 사진을 지금 올리고 종료
+  python ~/bakery-pos-ai/pos_yolo.py --version          버전 출력
 """
 
 # ── 실행 로그 자동 업로드 (v1.0.6) ───────────────────────────────
@@ -401,6 +426,599 @@ def log_stop():
     with _LOG_LOCK:
         _LOG_STOP = True
         _LOG_LOCK.notify_all()
+
+
+# ── 빵 사진 자동 업로드 (v1.0.8) ─────────────────────────────────
+# 공개 저장소에는 DB 주소·방 코드를 넣지 않고, 태블릿의 ~/bakery-pos-ai/log_url.txt(또는
+# photo_url.txt)에서만 주소를 읽어 형제 경로 .../posPhotos/<key>.json 으로 올린다.
+_PHOTO_LOCK = threading.Condition(threading.RLock())
+_PHOTO_STATE = {
+    "loaded": False,
+    "path": "",
+    "photos": {},      # sha1 앞 12자 → {filename, size, mtime, mtime_ns, sha1, key, ts, source}
+    "file_keys": set(),  # "파일명|크기|mtime_ns" — 이미 올렸거나 같은 내용이 이미 올라간 파일
+}
+_PHOTO_LIVE = collections.deque()      # 추론 직후 생긴 사진(바로 올림)
+_PHOTO_BACKFILL = collections.deque()  # 기동 시 쌓인 사진(1.5초 간격으로 천천히)
+_PHOTO_RETRY = []                       # [(not_before_monotonic, task)]
+_PHOTO_QUEUED = set()                   # 대기열에 있는 file_key
+_PHOTO_THREAD = None
+_PHOTO_STOP = False
+_PHOTO_LAST_BACKFILL_AT = 0.0
+_PHOTO_STATS = {
+    "active": 0,
+    "uploaded": 0,
+    "failed": 0,
+    "skipped": 0,
+    "last_key": "",
+    "last_error": "",
+    "last_upload_at": "",
+    "last_status": "",
+}
+
+
+def _read_url_file(path):
+    """한 줄짜리 주소 파일에서 http(s) 주소를 읽는다. 없거나 형식이 아니면 ''."""
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            for line in f:
+                s = line.strip()
+                if not s or s.startswith("#"):
+                    continue
+                if s.startswith("https://") or s.startswith("http://"):
+                    return s
+                return ""
+    except OSError:
+        return ""
+    return ""
+
+
+def derive_photo_base(log_url):
+    """log_url(…/xx.json?print=silent) → 형제 사진 컬렉션 주소(…/posPhotos?print=silent)."""
+    if not log_url:
+        return ""
+    try:
+        parts = urlsplit(str(log_url).strip())
+    except Exception:
+        return ""
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        return ""
+    path = parts.path or ""
+    low = path.lower()
+    if low.endswith("/" + PHOTO_PREFIX.lower()):
+        new_path = path
+    elif low.endswith(".json"):
+        new_path = path.rsplit("/", 1)[0] + "/" + PHOTO_PREFIX
+    else:
+        new_path = path.rstrip("/") + "/" + PHOTO_PREFIX
+    return urlunsplit((parts.scheme, parts.netloc, new_path, parts.query, ""))
+
+
+def _normalize_photo_base(url):
+    """photo_url.txt 값 → posPhotos 컬렉션 기준 주소(…/posPhotos, …/posPhotos.json, …/posPhotos/ 허용)."""
+    try:
+        parts = urlsplit(str(url).strip())
+    except Exception:
+        return ""
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        return ""
+    path = (parts.path or "").rstrip("/")
+    seg = path.rsplit("/", 1)[-1]
+    if seg.lower() == (PHOTO_PREFIX + ".json").lower():
+        path = path[: -len(seg)] + PHOTO_PREFIX
+    return urlunsplit((parts.scheme, parts.netloc, path, parts.query, ""))
+
+
+def _photo_url_allowed(base):
+    """사진은 …/posPhotos 컬렉션에만 올린다 — 근태 data·알림 meta 같은 다른 경로는 절대 건드리지 않는다."""
+    if not base:
+        return False
+    try:
+        parts = urlsplit(base)
+    except Exception:
+        return False
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        return False
+    seg = (parts.path or "").rstrip("/").rsplit("/", 1)[-1]
+    return seg == PHOTO_PREFIX
+
+
+def photo_base_url():
+    """사진 업로드 기준 주소. photo_url.txt 우선, 없으면 log_url.txt 의 형제 posPhotos. 없으면 ''."""
+    try:
+        override = _read_url_file(PHOTO_URL_FILE)
+    except Exception:
+        override = ""
+    if override:
+        base = _normalize_photo_base(override)
+        return base if _photo_url_allowed(base) else ""
+    return derive_photo_base(read_log_url())
+
+
+def photo_doc_url(key, base=None):
+    """…/posPhotos/<key>.json?print=silent (쿼리·print=silent 유지)."""
+    base = photo_base_url() if base is None else base
+    if not base or not key:
+        return ""
+    parts = urlsplit(base)
+    path = parts.path.rstrip("/") + "/" + quote(str(key), safe="") + ".json"
+    return urlunsplit((parts.scheme, parts.netloc, path, parts.query, ""))
+
+
+def _photo_file_key(name, size, mtime_ns):
+    try:
+        return f"{name}|{int(size)}|{int(mtime_ns)}"
+    except (TypeError, ValueError):
+        return ""
+
+
+def _file_sha1_12(path):
+    """파일 내용 sha1 앞 12자 — 같은 사진(이름만 다른 중복)을 걸러내는 식별자."""
+    h = hashlib.sha1()
+    try:
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(256 * 1024), b""):
+                h.update(chunk)
+    except OSError:
+        return ""
+    return h.hexdigest()[:12]
+
+
+def _load_photo_state(force=False):
+    """uploaded_photos.json 로드(같은 경로면 한 번만). _PHOTO_LOCK 안에서 불러도 된다(RLock)."""
+    path = PHOTO_STATE_FILE
+    with _PHOTO_LOCK:
+        if _PHOTO_STATE["loaded"] and _PHOTO_STATE["path"] == path and not force:
+            return _PHOTO_STATE
+        photos = {}
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f) or {}
+            raw = data.get("photos") if isinstance(data, dict) else None
+            if isinstance(raw, dict):
+                for k, v in raw.items():
+                    if k and isinstance(v, dict):
+                        photos[str(k)] = dict(v)
+        except (OSError, ValueError, AttributeError):
+            photos = {}
+        file_keys = set()
+        for entry in photos.values():
+            fk = _photo_file_key(entry.get("filename"), entry.get("size"), entry.get("mtime_ns"))
+            if fk:
+                file_keys.add(fk)
+        _PHOTO_STATE["loaded"] = True
+        _PHOTO_STATE["path"] = path
+        _PHOTO_STATE["photos"] = photos
+        _PHOTO_STATE["file_keys"] = file_keys
+        return _PHOTO_STATE
+
+
+def _save_photo_state():
+    """uploaded_photos.json 원자적 저장(tmp → os.replace)."""
+    with _PHOTO_LOCK:
+        photos = {k: dict(v) for k, v in _PHOTO_STATE["photos"].items()}
+        path = _PHOTO_STATE["path"] or PHOTO_STATE_FILE
+    payload = {
+        "version": 1,
+        "updated_at": _now_kst(),
+        "count": len(photos),
+        "photos": photos,
+    }
+    tmp = path + ".tmp"
+    try:
+        parent = os.path.dirname(path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, path)
+        return True
+    except OSError as e:
+        print(f"⚠️ uploaded_photos.json 저장 실패: {e}")
+        _remove_quiet(tmp)
+        return False
+
+
+def prepare_photo_jpeg(path, max_edge=PHOTO_MAX_EDGE, quality=PHOTO_JPEG_QUALITY):
+    """사진 1장 → (jpeg_bytes, meta) 또는 None.
+
+    긴 변 max_edge 로 줄이고 품질 quality 로 JPEG 저장. PIL/변환 실패 시 원본이
+    PHOTO_ORIGINAL_MAX_BYTES 이하면 원본 그대로 돌려준다.
+    """
+    try:
+        _ensure_vision_deps()
+        with Image.open(path) as im:
+            im.load()
+            w, h = im.size
+            scale = min(1.0, float(max_edge) / float(max(w, h) or 1))
+            nw, nh = max(1, int(round(w * scale))), max(1, int(round(h * scale)))
+            rgb = im.convert("RGB")
+            if (nw, nh) != (w, h):
+                try:
+                    resample = Image.Resampling.LANCZOS
+                except AttributeError:
+                    resample = Image.LANCZOS
+                rgb = rgb.resize((nw, nh), resample)
+            buf = io.BytesIO()
+            rgb.save(buf, format="JPEG", quality=int(quality), optimize=True)
+            data = buf.getvalue()
+            meta = {
+                "width": nw,
+                "height": nh,
+                "resized": (nw, nh) != (w, h),
+                "orig_width": w,
+                "orig_height": h,
+                "mime": "image/jpeg",
+            }
+            return data, meta
+    except Exception:
+        pass
+    # PIL/리사이즈 실패 → 원본이 작으면 그대로 올린다
+    try:
+        if os.path.getsize(path) <= PHOTO_ORIGINAL_MAX_BYTES:
+            with open(path, "rb") as f:
+                raw = f.read()
+            ext = os.path.splitext(path)[1].lower()
+            mime = {".png": "image/png", ".webp": "image/webp"}.get(ext, "image/jpeg")
+            return raw, {"width": 0, "height": 0, "resized": False, "mime": mime, "original": True}
+    except OSError:
+        pass
+    return None
+
+
+def photo_key_for(mtime, sha1_12):
+    """사진 파일 mtime(KST) + 내용 해시 앞 12자 → 문서 키(예: 20261226-070102_a1b2c3d4e5f6)."""
+    try:
+        kst = datetime.timezone(datetime.timedelta(hours=9))
+        dt = datetime.datetime.fromtimestamp(float(mtime or 0), kst)
+        stamp = dt.strftime("%Y%m%d-%H%M%S")
+    except Exception:
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+    return f"{stamp}_{sha1_12}"
+
+
+def _build_photo_payload(task, key, jpeg, meta, sha1_12):
+    """업로드 문서: 이미지(data_url) + 인식 결과 + 모델/버전/시각."""
+    counts = task.get("counts") or {}
+    mime = meta.get("mime") or "image/jpeg"
+    data_url = "data:" + mime + ";base64," + base64.b64encode(jpeg).decode("ascii")
+    return {
+        "filename": task.get("filename") or "",
+        "ts": _now_kst(),
+        "ts_ms": int(time.time() * 1000),
+        "photo_mtime": task.get("mtime"),
+        "source": task.get("source") or "live",
+        "counts": dict(counts),
+        "counts_ko": {display_name(k): v for k, v in counts.items()},
+        "confs": list(task.get("confs") or []),
+        "min_conf": task.get("min_conf", CONF),
+        "min_det_conf": task.get("min_det_conf"),
+        "model_version": task.get("model_version") or "unknown",
+        "script_version": VERSION,
+        "width": meta.get("width"),
+        "height": meta.get("height"),
+        "image_bytes": len(jpeg),
+        "sha1": sha1_12,
+        "key": key,
+        "data_url": data_url,
+    }
+
+
+def _make_photo_task(path, filename, size, mtime, mtime_ns, file_key, counts=None, details=None, source="live"):
+    details = details or {}
+    return {
+        "path": path,
+        "filename": filename,
+        "size": int(size or 0),
+        "mtime": mtime,
+        "mtime_ns": mtime_ns,
+        "file_key": file_key,
+        "counts": dict(counts or {}),
+        "confs": list(details.get("confs") or []),
+        "min_conf": details.get("min_conf", CONF),
+        "min_det_conf": details.get("min_det_conf"),
+        "model_version": details.get("model_version") or model_version(),
+        "source": source,
+        "attempts": 0,
+    }
+
+
+def _put_photo_doc(url, doc):
+    """사진 JSON 문서 PUT(타임아웃 5초). 반환: (성공?, 상태 문자열)."""
+    if requests is None or not url:
+        return False, "요청 준비 실패"
+    put = getattr(requests, "put", None)
+    if put is None:
+        return False, "requests.put 없음"
+    try:
+        r = put(url, json=doc, timeout=PHOTO_UPLOAD_TIMEOUT)
+        code = getattr(r, "status_code", None)
+        if isinstance(code, int) and code < 400:
+            return True, str(code)
+        return False, f"HTTP {code}"
+    except Exception as e:
+        return False, f"{type(e).__name__}: {e}"
+
+
+def _photo_retry_or_give_up(task, file_key, reason):
+    """실패한 사진: 조용히 재시도 예약(PHOTO_MAX_ATTEMPTS 까지), 다 실패하면 기록 없이 넘어간다(다음 기동 때 재시도)."""
+    attempts = int(task.get("attempts") or 0) + 1
+    with _PHOTO_LOCK:
+        _PHOTO_STATS["last_error"] = str(reason)[:200]
+        if attempts < PHOTO_MAX_ATTEMPTS and photo_base_url():
+            retry_task = dict(task)
+            retry_task["attempts"] = attempts
+            _PHOTO_RETRY.append((time.monotonic() + PHOTO_RETRY_DELAY_SEC * attempts, retry_task))
+            _PHOTO_LOCK.notify_all()
+            print(f"📷 사진 업로드 실패({attempts}/{PHOTO_MAX_ATTEMPTS}) — 잠시 뒤 재시도: {task.get('filename')} ({reason})")
+            return False
+        _PHOTO_QUEUED.discard(file_key)
+        _PHOTO_STATS["failed"] = _PHOTO_STATS.get("failed", 0) + 1
+        _PHOTO_LOCK.notify_all()
+    print(f"⚠️ 사진 업로드 포기: {task.get('filename')} ({reason})")
+    return False
+
+
+def _process_photo_task(task):
+    """사진 1장: 리사이즈 → JSON 문서 → PUT → uploaded_photos.json 기록. 실패 시 재시도 예약."""
+    file_key = task.get("file_key") or ""
+    base = photo_base_url()
+    path = task.get("path") or ""
+    if not base:
+        with _PHOTO_LOCK:
+            _PHOTO_QUEUED.discard(file_key)
+        return False
+    try:
+        st = os.stat(path)
+    except OSError:
+        st = None
+    if st is None:
+        return _photo_retry_or_give_up(task, file_key, "파일 없음")
+    sha1_12 = _file_sha1_12(path)
+    if not sha1_12:
+        return _photo_retry_or_give_up(task, file_key, "파일 읽기 실패")
+    # 큐에 들어간 뒤 파일이 바뀌었을 수도 있어 크기·mtime 을 최신으로 맞춘다
+    file_key = _photo_file_key(task.get("filename") or os.path.basename(path), st.st_size, st.st_mtime_ns) or file_key
+    task = dict(task)
+    task.update({"file_key": file_key, "size": st.st_size, "mtime": st.st_mtime, "mtime_ns": st.st_mtime_ns})
+    with _PHOTO_LOCK:
+        _load_photo_state()
+        if sha1_12 in _PHOTO_STATE["photos"]:
+            # 같은 내용이 이미 올라가 있음 → 다시 보내지 않고 기록만 남김
+            _PHOTO_STATE["file_keys"].add(file_key)
+            _PHOTO_QUEUED.discard(file_key)
+            _PHOTO_STATS["skipped"] = _PHOTO_STATS.get("skipped", 0) + 1
+            _save_photo_state()
+            return True
+    prep = prepare_photo_jpeg(path)
+    if prep is None:
+        return _photo_retry_or_give_up(task, file_key, "이미지 변환 실패")
+    jpeg, meta = prep
+    key = photo_key_for(task.get("mtime"), sha1_12)
+    doc = _build_photo_payload(task, key, jpeg, meta, sha1_12)
+    url = photo_doc_url(key, base)
+    ok, status = _put_photo_doc(url, doc)
+    if ok:
+        entry = {
+            "filename": task.get("filename") or "",
+            "size": int(task.get("size") or 0),
+            "mtime": task.get("mtime"),
+            "mtime_ns": task.get("mtime_ns"),
+            "sha1": sha1_12,
+            "key": key,
+            "ts": doc["ts"],
+            "source": task.get("source") or "live",
+        }
+        with _PHOTO_LOCK:
+            _load_photo_state()
+            _PHOTO_STATE["photos"][sha1_12] = entry
+            _PHOTO_STATE["file_keys"].add(file_key)
+            _PHOTO_QUEUED.discard(file_key)
+            _PHOTO_STATS["uploaded"] = _PHOTO_STATS.get("uploaded", 0) + 1
+            _PHOTO_STATS["last_key"] = key
+            _PHOTO_STATS["last_error"] = ""
+            _PHOTO_STATS["last_upload_at"] = doc["ts"]
+            _PHOTO_STATS["last_status"] = str(status)
+            _save_photo_state()
+        label = "기존" if (task.get("source") or "live") == "backfill" else "실시간"
+        print(f"📷 사진 업로드 완료({label}): {task.get('filename')} → {len(jpeg) // 1024}KB")
+        return True
+    return _photo_retry_or_give_up(task, file_key, f"{status}")
+
+
+def queue_photo_upload(path, counts=None, details=None, source="live"):
+    """추론 직후/신규 사진을 백그라운드 업로드 대기열에 넣는다(비차단). 설정 없으면 조용히 False."""
+    try:
+        if not photo_base_url():
+            return False
+        fn = os.path.basename(path)
+        st = os.stat(path)
+        fk = _photo_file_key(fn, st.st_size, st.st_mtime_ns)
+        if not fk:
+            return False
+        _load_photo_state()
+        details = dict(details or {})
+        if not details.get("model_version"):
+            details["model_version"] = model_version()
+        with _PHOTO_LOCK:
+            if fk in _PHOTO_STATE["file_keys"] or fk in _PHOTO_QUEUED:
+                return False
+            _PHOTO_QUEUED.add(fk)
+            task = _make_photo_task(path, fn, st.st_size, st.st_mtime, st.st_mtime_ns, fk,
+                                    counts=counts, details=details, source=source)
+            if source == "backfill":
+                _PHOTO_BACKFILL.append(task)
+            else:
+                _PHOTO_LIVE.append(task)
+            _ensure_photo_thread_locked()
+            _PHOTO_LOCK.notify_all()
+        return True
+    except Exception:
+        return False
+
+
+def scan_photo_candidates(watch=None, extra=None, limit=PHOTO_BACKFILL_MAX):
+    """감시 폴더 전체에서 아직 업로드 안 된 사진을 최신순으로 최대 limit 장 돌려준다.
+
+    반환 항목: (mtime_ns, mtime, size, path, filename, file_key)
+    """
+    watch = WATCH if watch is None else watch
+    extra = EXTRA_WATCH_DIRS if extra is None else extra
+    _load_photo_state()
+    items = []
+    for d in watch_dirs(watch, extra):
+        for fn in image_files(d):
+            fp = os.path.join(d, fn)
+            try:
+                st = os.stat(fp)
+            except OSError:
+                continue
+            fk = _photo_file_key(fn, st.st_size, st.st_mtime_ns)
+            if not fk:
+                continue
+            with _PHOTO_LOCK:
+                if fk in _PHOTO_STATE["file_keys"] or fk in _PHOTO_QUEUED:
+                    continue
+            items.append((st.st_mtime_ns, st.st_mtime, st.st_size, fp, fn, fk))
+    items.sort(key=lambda t: (t[0], t[1], t[3]), reverse=True)
+    n = int(limit) if limit else 0
+    return items[:n] if n > 0 else items
+
+
+def _ensure_photo_thread_locked():
+    global _PHOTO_THREAD
+    if _PHOTO_STOP:
+        return
+    t = _PHOTO_THREAD
+    if t is not None and t.is_alive():
+        return
+    t = threading.Thread(target=_photo_worker, name="pos-photo-uploader", daemon=True)
+    _PHOTO_THREAD = t
+    t.start()
+
+
+def _take_photo_task_locked():
+    """다음에 처리할 사진(실시간 → 재시도 → 백필 간격 지키며)을 꺼낸다. 없으면 조건 변수로 기다린다."""
+    global _PHOTO_LAST_BACKFILL_AT
+    while not _PHOTO_STOP:
+        now = time.monotonic()
+        if _PHOTO_LIVE:
+            return _PHOTO_LIVE.popleft()
+        due_idx = None
+        for i, (nb, _t) in enumerate(_PHOTO_RETRY):
+            if nb <= now:
+                due_idx = i
+                break
+        if due_idx is not None:
+            return _PHOTO_RETRY.pop(due_idx)[1]
+        wait = None
+        if _PHOTO_BACKFILL:
+            gap = PHOTO_BACKFILL_INTERVAL_SEC - (now - _PHOTO_LAST_BACKFILL_AT)
+            if gap <= 0:
+                _PHOTO_LAST_BACKFILL_AT = now
+                return _PHOTO_BACKFILL.popleft()
+            wait = gap
+        if _PHOTO_RETRY:
+            rw = min(nb for nb, _t in _PHOTO_RETRY) - now
+            wait = rw if wait is None else min(wait, rw)
+        _PHOTO_LOCK.wait(timeout=max(0.01, wait) if wait is not None else 30.0)
+    return None
+
+
+def _photo_worker():
+    while True:
+        try:
+            task = None
+            with _PHOTO_LOCK:
+                if _PHOTO_STOP:
+                    return
+                task = _take_photo_task_locked()
+                if task is not None:
+                    _PHOTO_STATS["active"] = _PHOTO_STATS.get("active", 0) + 1
+            if task is None:
+                continue
+            try:
+                _process_photo_task(task)
+            finally:
+                with _PHOTO_LOCK:
+                    _PHOTO_STATS["active"] = max(0, _PHOTO_STATS.get("active", 0) - 1)
+                    _PHOTO_LOCK.notify_all()
+        except Exception:
+            time.sleep(0.2)
+
+
+def start_photo_uploader(backfill=True, watch=None, extra=None, limit=PHOTO_BACKFILL_MAX):
+    """사진 업로드 백그라운드 스레드 시작 + 기존 사진 백필 예약.
+
+    반환: 백필로 예약한 장수, 업로드 설정(주소)이 없으면 -1.
+    """
+    if not photo_base_url():
+        return -1
+    _load_photo_state()
+    n = 0
+    if backfill:
+        for _mns, _mt, _sz, fp, _fn, _fk in scan_photo_candidates(watch, extra, limit):
+            if queue_photo_upload(fp, counts=None, details=None, source="backfill"):
+                n += 1
+    with _PHOTO_LOCK:
+        _ensure_photo_thread_locked()
+        _PHOTO_LOCK.notify_all()
+    return n
+
+
+def photo_flush(timeout=5.0):
+    """예약된 사진 업로드(대기·재시도·처리중)가 모두 끝날 때까지 최대 timeout 초 기다린다."""
+    end = time.time() + max(0.0, timeout)
+    while time.time() < end:
+        with _PHOTO_LOCK:
+            if (not _PHOTO_LIVE and not _PHOTO_BACKFILL and not _PHOTO_RETRY
+                    and not _PHOTO_STATS.get("active")):
+                return True
+            _PHOTO_LOCK.wait(timeout=0.05)
+    return False
+
+
+def photo_stop(timeout=2.0):
+    """사진 업로드 백그라운드 스레드를 멈춘다(주로 테스트 정리용)."""
+    global _PHOTO_STOP, _PHOTO_THREAD
+    with _PHOTO_LOCK:
+        _PHOTO_STOP = True
+        _PHOTO_LOCK.notify_all()
+    t = _PHOTO_THREAD
+    if t is not None and t.is_alive():
+        t.join(timeout=timeout)
+
+
+def upload_photos_now(watch=None, extra=None, limit=PHOTO_BACKFILL_MAX):
+    """--upload-photos-now: 감시 폴더의 미업로드 사진을 최신순 최대 limit 장 올리고 끝낸다(모델 불필요).
+
+    반환: 모두 성공(또는 올릴 것 없음/설정 없음)이면 True.
+    """
+    base = photo_base_url()
+    if not base:
+        print("ℹ️ 사진 업로드 주소가 없어요 (log_url.txt 또는 photo_url.txt) — 건너뜀")
+        return True
+    _load_photo_state()
+    cands = scan_photo_candidates(watch, extra, limit)
+    if not cands:
+        print("✓ 업로드할 새 사진이 없어요")
+        return True
+    ok_all = True
+    done = 0
+    for idx, (mtime_ns, mtime, size, fp, fn, fk) in enumerate(cands):
+        if idx:
+            time.sleep(PHOTO_BACKFILL_INTERVAL_SEC)
+        with _PHOTO_LOCK:
+            if fk in _PHOTO_STATE["file_keys"] or fk in _PHOTO_QUEUED:
+                continue
+            _PHOTO_QUEUED.add(fk)
+            task = _make_photo_task(fp, fn, size, mtime, mtime_ns, fk, counts=None, details=None, source="backfill")
+        if _process_photo_task(task):
+            done += 1
+        else:
+            ok_all = False
+    print(f"📷 사진 업로드 {done}/{len(cands)}장 완료")
+    return ok_all
 
 
 np = None
@@ -793,8 +1411,16 @@ def nms(boxes, scores, iou_thr=IOU):
     return keep
 
 
-def detect(path, sess, inp_name, names):
-    """사진 1장 → ({빵이름: 개수}, 소요ms)."""
+_LAST_DETECT_DETAILS = {}
+_LAST_DETECT_LOCK = threading.Lock()
+
+
+def detect_details(path, sess, inp_name, names):
+    """사진 1장 → ({빵이름: 개수}, 소요ms, details).
+
+    details = {"confs": [{"class": 이름, "conf": 0.912}, ...], "min_conf": CONF,
+               "min_det_conf": 가장 낮은 검출 신뢰도(없으면 None), "image_width", "image_height"}
+    """
     _ensure_vision_deps()
     t0 = time.time()
     im = Image.open(path).convert("RGB")
@@ -809,8 +1435,10 @@ def detect(path, sess, inp_name, names):
     cls_ids = cls_scores.argmax(axis=1)
     confs = cls_scores.max(axis=1)
     m = confs >= CONF
+    details = {"confs": [], "min_conf": CONF, "min_det_conf": None,
+               "image_width": int(w0), "image_height": int(h0)}
     if not m.any():
-        return {}, (time.time() - t0) * 1000
+        return {}, (time.time() - t0) * 1000, details
     xywh, confs, cls_ids = out[m, :4], confs[m], cls_ids[m]
     boxes = np.stack(
         [
@@ -822,12 +1450,29 @@ def detect(path, sess, inp_name, names):
         axis=1,
     )
     counts = {}
+    det_confs = []
     for cid in np.unique(cls_ids):
         idx = np.where(cls_ids == cid)[0]
         kept = nms(boxes[idx], confs[idx])
         name = names.get(int(cid), str(int(cid)))
         counts[name] = len(kept)
-    return counts, (time.time() - t0) * 1000
+        for j in kept:
+            det_confs.append({"class": name, "conf": round(float(confs[idx][j]), 3)})
+    det_confs.sort(key=lambda d: (-d["conf"], d["class"]))
+    details["confs"] = det_confs
+    details["min_det_conf"] = min((d["conf"] for d in det_confs), default=None)
+    return counts, (time.time() - t0) * 1000, details
+
+
+def detect(path, sess, inp_name, names):
+    """사진 1장 → ({빵이름: 개수}, 소요ms). 마지막 상세(신뢰도)는 사진 업로드용으로 보관."""
+    counts, ms, details = detect_details(path, sess, inp_name, names)
+    with _LAST_DETECT_LOCK:
+        _LAST_DETECT_DETAILS[path] = details
+        if len(_LAST_DETECT_DETAILS) > 32:
+            for k in list(_LAST_DETECT_DETAILS)[:-32]:
+                _LAST_DETECT_DETAILS.pop(k, None)
+    return counts, ms
 
 
 def load_model(model_path):
@@ -1038,6 +1683,13 @@ def poll_once(
                 last_result={display_name(k): v for k, v in (counts or {}).items()},
                 last_result_en=dict(counts or {}),
             )
+            # v1.0.8: 추론 직후 사진 + 인식 결과를 백그라운드로 자동 업로드(주소 설정 때만)
+            try:
+                with _LAST_DETECT_LOCK:
+                    details = _LAST_DETECT_DETAILS.get(fp)
+                queue_photo_upload(fp, counts=counts, details=details, source="live")
+            except Exception:
+                pass
             if send and counts:
                 send_fn(counts)
     return done
@@ -1062,6 +1714,14 @@ def main(argv=None):
         if not (script_upd or model_upd):
             print("✅ 지금 적용할 업데이트가 없어요.")
         return 0
+    if "--upload-photos-now" in args:
+        # v1.0.8: 모델 없이 쌓인 사진만 지금 올리고 종료 (주소 없으면 조용히 건너뜀)
+        if model_version() == "unknown":
+            try:
+                fetch_version()  # model_version 표시용(실패해도 무시)
+            except Exception:
+                pass
+        return 0 if upload_photos_now() else 1
 
     # 평소 실행: 감시 폴더 준비
     try:
@@ -1119,6 +1779,20 @@ def main(argv=None):
         print("   ↳ 없는 폴더라 건너뜀: " + ", ".join(missing))
     print(f"   기존 사진 {existing}장은 건너뜀 — 새로 들어온 사진만 인식")
     log_event("startup", watch_dirs=watch_dir_status(WATCH, EXTRA_WATCH_DIRS))
+
+    # v1.0.8: 쌓인 사진 백필(최신 30장, 1.5초 간격) + 신규 촬영 사진 실시간 업로드 시작
+    # (log_url.txt·photo_url.txt 가 없으면 아무 것도 올리지 않고 조용히 꺼짐)
+    try:
+        queued = start_photo_uploader(backfill=True, watch=WATCH, extra=EXTRA_WATCH_DIRS)
+        if queued >= 0:
+            print(
+                f"📷 사진 자동 업로드 켜짐 — 기존 사진 {queued}장 백필 예약 "
+                f"(최신 {PHOTO_BACKFILL_MAX}장까지, {PHOTO_BACKFILL_INTERVAL_SEC}초 간격)"
+            )
+        else:
+            print("📷 사진 자동 업로드 꺼짐 (log_url.txt/photo_url.txt 없음)")
+    except Exception as e:
+        print(f"⚠️ 사진 자동 업로드 시작 실패(무시): {e}")
 
     last_check = time.time()
     while True:
