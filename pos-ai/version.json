@@ -6,9 +6,9 @@
   "model_url": "https://vul0401111.github.io/Nevu/pos-ai/best.onnx",
   "model_sha256": "0c107b27b8878430cdea7deaa491da1a2a82ceebb0ef2e65d1ec36c8bf2eb5ff",
   "model_size": 10620411,
-  "updated_at": "2026-12-26T17:26:49+09:00",
-  "coords_version": "1.0.0",
+  "updated_at": "2026-12-27T07:43:53+09:00",
+  "coords_version": "1.0.1",
   "coords_url": "https://vul0401111.github.io/Nevu/pos-ai/coords.json",
-  "coords_sha256": "88cccb98873ab7a1bea3a40b1abb5bf538e4cf096bbfc57edd332a4fd5fe0353",
-  "coords_size": 6264
+  "coords_sha256": "a4232891be447bc4d56f3a86732db6a83904a64fa8c248d671b27880db321bca",
+  "coords_size": 6525
 }
