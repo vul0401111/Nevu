@@ -36,12 +36,19 @@
   끄려면 실행 인자 --no-delete-after-upload 또는 DELETE_AFTER_UPLOAD = False.
 · v1.0.11: 32종 8차 모델(8.0.0-32class-v8) 대응 — 새 클래스 1종의 한글 표시 이름 추가
   (앙버터 바게트 · anbutter_baguette)
+· v1.0.12: 범용 /tap 매크로 + coords.json 자동 업데이트 — MacroDroid 의 33개(리셋+빵 32종)
+  좌표 시퀀스를 ~/bakery-pos-ai/coords.json 으로 받아 두고(version.json 의 coords_version·
+  coords_sha256, SHA-256 검증 후 원자적 교체·리로드), GET {MACRO}/tap?tap_x=X&tap_y=Y 로
+  한 클릭씩 보낸다(응답 본문 TAPOK:X,Y 로 좌표 전달 확인). /tap 이 없거나(404) 응답이 다르면
+  기존 /reset + /{빵이름} 레거시 웹훅으로 그 주문을 통째로 재전송해 안전하게 동작한다.
+  --webhook-mode legacy 로 강제 레거시 고정. coords.json 이 없어도 기존 방식 그대로.
 
 사용법:
   python ~/bakery-pos-ai/pos_yolo.py                    # 평소 실행 (감시 + 30분마다 업데이트 확인)
   python ~/bakery-pos-ai/pos_yolo.py --check-only       # 업데이트 상태만 확인 (파일 변경 없음)
   python ~/bakery-pos-ai/pos_yolo.py --update-now       # 지금 업데이트 적용 (카메라 루프 없이 종료)
   python ~/bakery-pos-ai/pos_yolo.py --upload-photos-now  # 쌓인 빵 사진을 지금 올리고 종료
+  python ~/bakery-pos-ai/pos_yolo.py --webhook-mode legacy  # /tap 없이 기존 웹훅만 사용
   python ~/bakery-pos-ai/pos_yolo.py --version
 """
 
@@ -67,7 +74,7 @@ try:
 except ImportError:  # 설치 전 --help 등은 동작하도록
     requests = None
 
-VERSION = "1.0.11"
+VERSION = "1.0.12"
 SCRIPT_VERSION = VERSION
 
 # ── 경로 / 설정 ────────────────────────────────────────────────
@@ -93,6 +100,19 @@ MACRO = "http://127.0.0.1:8080"
 SEND_MACRO = True
 RESET_DELAY_SEC = 0.2   # /reset 뒤 MacroDroid가 초기화를 마칠 시간
 ITEM_DELAY_SEC = 0.16   # 빵 클릭 1건당 간격 (원래 동작하던 스크립트와 동일)
+
+# ── 범용 /tap + coords.json (v1.0.12) ────────────────────────────
+# MacroDroid HTTP 웹훅 /tap?tap_x=X&tap_y=Y 가 좌표 1곳을 클릭한다.
+# 웹훅 모드: "auto"/"tap" = /tap 우선(미지원·실패 시 그 주문은 레거시로 통째 폴백), "legacy" = 기존 방식 고정
+WEBHOOK_MODE = "auto"
+COORDS_URL = "https://vul0401111.github.io/Nevu/pos-ai/coords.json"
+COORDS_PATH = os.path.join(BASE_DIR, "coords.json")
+TAP_PATH = "tap"            # 매크로 tap 의 HttpServerTrigger identifier
+TAP_X_PARAM = "tap_x"       # 매크로 로컬 변수 이름 = 쿼리 파라미터 이름
+TAP_Y_PARAM = "tap_y"
+TAP_RESPONSE_PREFIX = "TAPOK"   # /tap 응답 본문 접두사 (뒤에 x,y 에코: TAPOK:367,201)
+TAP_TIMEOUT = 2             # /tap 요청 타임아웃(초)
+TAP_RETRY_SEC = 600         # /tap 미지원 확인 뒤 다시 시도하기까지(초)
 
 # 모델 클래스 이름 → 기존 MacroDroid 웹훅 이름표 매핑 (다를 때만 적는다)
 MACRO_ALIASES = {
@@ -179,6 +199,7 @@ USAGE = """사용법:
   python ~/bakery-pos-ai/pos_yolo.py --update-now       업데이트를 지금 적용하고 종료
   python ~/bakery-pos-ai/pos_yolo.py --upload-photos-now  쌓인 빵 사진을 지금 올리고 종료
   python ~/bakery-pos-ai/pos_yolo.py --no-delete-after-upload  업로드해도 원본을 지우지 않음
+  python ~/bakery-pos-ai/pos_yolo.py --webhook-mode legacy   /tap 없이 기존 /reset·/{빵이름} 만 사용
   python ~/bakery-pos-ai/pos_yolo.py --version          버전 출력
 """
 
@@ -1291,6 +1312,114 @@ def trim_old(watch=WATCH, keep_max=KEEP_MAX, seen=None):
     return removed
 
 
+# ── coords.json (v1.0.12) ─────────────────────────────────────
+# 자동 업데이트 상태공유용. /tap·좌표가 바뀌면 _TAP_STATE 를 다시 확인하게 된다.
+_LAST_COORDS_UPDATED = False
+_COORDS_LOCK = threading.RLock()
+_COORDS_CACHE = {"path": None, "mtime_ns": None, "data": None}
+_TAP_STATE = {"supported": None, "checked_at": 0.0, "reason": ""}   # None=미확인, True=확인됨, False=미지원/실패
+
+
+def _valid_coord_step(step):
+    if not isinstance(step, dict):
+        return False
+    try:
+        x = int(step.get("x"))
+        y = int(step.get("y"))
+        wait = int(step.get("wait_ms", 0))
+    except (TypeError, ValueError):
+        return False
+    return x >= 0 and y >= 0 and wait >= 0
+
+
+def parse_coords(data):
+    """coords.json dict → {이름: [(x, y, wait_ms), ...]}. 형식이 틀리면 None."""
+    if not isinstance(data, dict):
+        return None
+    macros = data.get("macros")
+    if not isinstance(macros, dict) or not macros:
+        return None
+    out = {}
+    for name, steps in macros.items():
+        if not isinstance(name, str) or not name or not isinstance(steps, list) or not steps:
+            return None
+        clean = []
+        for st in steps:
+            if not _valid_coord_step(st):
+                return None
+            clean.append((int(st["x"]), int(st["y"]), int(st.get("wait_ms", 0))))
+        out[name] = clean
+    return out
+
+
+def load_coords(path=None, force=False):
+    """coords.json 을 읽어 검증 후 캐시. 없거나 깨졌으면 None (레거시로 동작)."""
+    path = path or COORDS_PATH
+    try:
+        st = os.stat(path)
+    except OSError:
+        with _COORDS_LOCK:
+            if _COORDS_CACHE.get("path") == path:
+                _COORDS_CACHE.update({"mtime_ns": None, "data": None})
+        return None
+    with _COORDS_LOCK:
+        if (
+            not force
+            and _COORDS_CACHE.get("path") == path
+            and _COORDS_CACHE.get("mtime_ns") == st.st_mtime_ns
+            and _COORDS_CACHE.get("data") is not None
+        ):
+            return _COORDS_CACHE["data"]
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception as e:
+        print(f"⚠️ coords.json 읽기 실패: {e}")
+        return None
+    macros = parse_coords(data)
+    if macros is None:
+        print("⚠️ coords.json 형식이 올바르지 않아 레거시 웹훅으로 동작합니다")
+        return None
+    data = dict(data)
+    data["_macros"] = macros
+    with _COORDS_LOCK:
+        _COORDS_CACHE.update({"path": path, "mtime_ns": st.st_mtime_ns, "data": data})
+    return data
+
+
+def coords_macros(path=None):
+    """현재 coords.json 의 {이름: [(x, y, wait_ms), ...]}. 없으면 {}."""
+    data = load_coords(path) or {}
+    return data.get("_macros") or {}
+
+
+def check_coords_update(version, coords_path=None):
+    """version.json 의 coords_version·coords_url·coords_sha256 으로 coords.json 자동 업데이트.
+
+    SHA-256 이 정확히 맞을 때만 원자적 교체하고 즉시 리로드한다. 바뀌었으면 True.
+    """
+    global _LAST_COORDS_UPDATED
+    _LAST_COORDS_UPDATED = False
+    coords_path = coords_path or COORDS_PATH
+    c_url = str(version.get("coords_url") or COORDS_URL).strip()
+    c_sha = str(version.get("coords_sha256") or "").strip()
+    c_ver = str(version.get("coords_version") or "").strip()
+    if not c_sha:
+        print("ℹ️ 좌표(coords.json) 자동 업데이트 정보 없음 — 건너뜀")
+        return False
+    local_sha = sha256_file(coords_path)
+    if local_sha and local_sha.lower() == c_sha.lower():
+        print(f"✓ 좌표 최신 (coords v{c_ver or '?'})")
+        return False
+    print(f"🔄 새 좌표 발견: coords v{c_ver or '?'} → coords.json")
+    ok = _download_to(c_url, coords_path, c_sha, "coords.json")
+    if ok:
+        _LAST_COORDS_UPDATED = True
+        load_coords(coords_path, force=True)   # 새 좌표 즉시 리로드
+        _TAP_STATE.update({"supported": None, "checked_at": 0.0, "reason": ""})
+    return ok
+
+
 # ── 자동 업데이트 ───────────────────────────────────────────────
 def fetch_version(url=None):
     """version.json을 읽어 dict로 반환. 실패 시 None (절대 예외를 밖으로 던지지 않음)."""
@@ -1356,10 +1485,11 @@ def _download_to(url, target, expected_sha, label):
     return True
 
 
-def check_and_update(version=None, script_path=None, model_path=None):
+def check_and_update(version=None, script_path=None, model_path=None, coords_path=None):
     """원격 version.json과 비교해 필요한 파일을 업데이트.
 
-    Returns: (script_updated, model_updated)
+    pos_yolo.py · best.onnx · coords.json 순서로 확인한다. coords.json 은 재시작 없이 바로 리로드.
+    Returns: (script_updated, model_updated)   (좌표 갱신 여부는 _LAST_COORDS_UPDATED)
     """
     script_path = script_path or SCRIPT_PATH
     if version is None:
@@ -1402,6 +1532,9 @@ def check_and_update(version=None, script_path=None, model_path=None):
             model_updated = _download_to(m_url, target_model, m_sha, "best.onnx")
     else:
         print("ℹ️ 모델 자동 업데이트 정보 없음 (version.json의 model_url 비어 있음)")
+
+    # ── 좌표 (coords.json) — v1.0.12 ──
+    check_coords_update(version, coords_path=coords_path)
 
     return script_updated, model_updated
 
@@ -1448,6 +1581,23 @@ def check_report(version=None):
             print(f"🔄 모델: 업데이트 가능 (원격 v{m_ver or '?'})")
     else:
         print("ℹ️ 모델: 원격 모델 정보 없음 (model_url 비어 있음) — 건너뜀")
+
+    # v1.0.12: coords.json 상태 (읽기 전용)
+    c_sha = str(vers.get("coords_sha256") or "").strip()
+    c_ver = str(vers.get("coords_version") or "").strip()
+    local_csha = sha256_file(COORDS_PATH)
+    cmacros = coords_macros()
+    if local_csha:
+        print(f"🗺️ 로컬 좌표: {COORDS_PATH} ({local_csha[:12]}…, 매크로 {len(cmacros)}개)")
+    else:
+        print(f"🗺️ 로컬 좌표: {COORDS_PATH} (파일 없음)")
+    if c_sha:
+        if local_csha and local_csha.lower() == c_sha.lower():
+            print("✅ 좌표: 최신")
+        else:
+            print(f"🔄 좌표: 업데이트 가능 (원격 coords v{c_ver or '?'})")
+    else:
+        print("ℹ️ 좌표: 원격 coords_sha256 없음 — 건너뜀")
     return True
 
 
@@ -1594,8 +1744,183 @@ def filter_ignored(counts):
     return kept, ignored
 
 
+def webhook_mode():
+    """현재 웹훅 모드: "auto" | "tap" | "legacy"."""
+    m = str(WEBHOOK_MODE or "auto").strip().lower()
+    return m if m in ("auto", "tap", "legacy") else "auto"
+
+
+def tap_reset_state():
+    """_TAP_STATE 초기화(테스트·좌표 갱신 시)."""
+    _TAP_STATE.update({"supported": None, "checked_at": 0.0, "reason": ""})
+
+
+def _tap_should_try(now=None):
+    """이번 주문을 /tap 으로 보낼지. 미지원/실패 확인 뒤에는 TAP_RETRY_SEC 동안 레거시만 쓴다."""
+    if webhook_mode() == "legacy":
+        return False
+    if requests is None:
+        return False
+    if not coords_macros():
+        return False
+    now = time.monotonic() if now is None else now
+    st = _TAP_STATE
+    if st["supported"] is True:
+        return True
+    if st["supported"] is False and (now - st["checked_at"]) < TAP_RETRY_SEC:
+        return False
+    return True
+
+
+def _tap_mark(supported, reason=""):
+    _TAP_STATE.update({"supported": bool(supported), "checked_at": time.monotonic(), "reason": reason})
+
+
+def _tap_response_ok(text, x, y):
+    """MacroDroid /tap 응답이 이 매크로의 것인지 + 쿼리 좌표가 변수로 전달됐는지 확인.
+
+    tap 매크로의 responseText 는 "TAPOK:{lv=tap_x},{lv=tap_y}" → 성공하면 "TAPOK:367,201".
+    변수 전달이 안 되면 에코가 없거나 리터럴 그대로라 불일치 → 레거시로 폴백한다.
+    """
+    t = str(text or "")
+    return TAP_RESPONSE_PREFIX in t and f"{x},{y}" in t
+
+
+def _send_tap_sequence(counts, macro, sleep_sec=ITEM_DELAY_SEC, reset_sleep_sec=RESET_DELAY_SEC):
+    """coords.json 좌표 시퀀스를 GET {macro}/tap?tap_x=X&tap_y=Y 로 하나씩 전송.
+
+    · reset 좌표 시퀀스 → 빵마다 좌표 시퀀스(count 만큼 반복) 순서로 한 클릭씩 보낸다.
+    · 각 클릭 뒤 coords.json 스텝의 wait_ms 만큼 기다린다.
+    · 첫 클릭이든 중간이든 실패(HTTP 오류·타임아웃·TAPOK:x,y 불일치)하면 즉시 멈추고 None 을 돌려준다.
+      호출자(send_macro)가 레거시 /reset + /{빵이름} 로 이 주문을 통째로 다시 보낸다
+      (레거시 /reset 이 트레이를 비우고 다시 채우므로 부분 클릭도 되돌린다).
+    Returns: True=전부 성공, None=불가/실패(레거시 폴백 필요).
+    """
+    macro = (macro or MACRO).rstrip("/")
+    if requests is None:
+        return None
+    macros = coords_macros()
+    if not macros:
+        return None
+    reset_steps = macros.get("reset")
+    if not reset_steps:
+        print("⚠️ coords.json 에 reset 좌표가 없어 레거시 웹훅으로 동작합니다")
+        return None
+
+    groups = []
+    for name, cnt in counts.items():
+        cnt = max(0, int(cnt))
+        if cnt <= 0:
+            continue
+        target = MACRO_ALIASES.get(name, name)
+        steps = macros.get(target)
+        if not steps:
+            print(f"⚠️ coords.json 에 '{target}' 좌표가 없어 레거시 웹훅으로 동작합니다")
+            return None
+        if target != name:
+            print(f"🔁 MacroDroid 별칭 적용: {name} → /{target}")
+        groups.append((target, display_name(name), steps, cnt))
+
+    sess = None
+    if hasattr(requests, "Session"):
+        try:
+            sess = requests.Session()
+        except Exception:
+            sess = None
+    get = sess.get if sess is not None else requests.get
+
+    total_items = sum(cnt for _, _, _, cnt in groups)
+    total_taps = len(reset_steps) + sum(len(steps) * cnt for _, _, steps, cnt in groups)
+    taps_done = 0
+    sent_items = 0
+    sent_detail = {}
+    sent_paths = []
+    last_req = {"path": f"/{TAP_PATH}", "status": None, "error": ""}
+    try:
+        seq = [("reset", "reset", reset_steps, 1)] + groups
+        for target, kname, steps, cnt in seq:
+            for _ in range(cnt):
+                for (x, y, wait_ms) in steps:
+                    wpath = f"/{TAP_PATH}?{TAP_X_PARAM}={x}&{TAP_Y_PARAM}={y}"
+                    sent_paths.append(wpath)
+                    try:
+                        r = get(f"{macro}{wpath}", timeout=TAP_TIMEOUT)
+                        status = getattr(r, "status_code", None)
+                        text = getattr(r, "text", "") or ""
+                    except Exception as e:
+                        print(f"⚠️ /tap 전송 실패 ({taps_done}/{total_taps}회 뒤) {wpath}: {e}")
+                        _tap_mark(False, f"request_error: {e}")
+                        return None
+                    last_req = {"path": f"/{TAP_PATH}", "status": status, "error": ""}
+                    if status != 200 or not _tap_response_ok(text, x, y):
+                        snippet = " ".join(str(text).split())[:60]
+                        print(
+                            f"⚠️ /tap 확인 실패 ({taps_done}/{total_taps}회 뒤) {wpath} → "
+                            f"HTTP {status} 응답 {snippet!r}"
+                        )
+                        _tap_mark(False, f"bad_response: HTTP {status}")
+                        return None
+                    if _TAP_STATE.get("supported") is not True:
+                        _tap_mark(True)
+                    taps_done += 1
+                    if wait_ms > 0:
+                        time.sleep(wait_ms / 1000.0)
+                if target != "reset":
+                    sent_items += 1
+                    sent_detail[kname] = sent_detail.get(kname, 0) + 1
+
+        summary = ", ".join(f"{k} {v}" for k, v in sent_detail.items())
+        suffix = f" ({summary})" if summary else ""
+        print(f"📨 MacroDroid 전송 완료(/tap): reset + {sent_items}건{suffix}")
+        log_event("webhook_ok", webhook={
+            "ok": True, "path": f"/{TAP_PATH}", "status": last_req["status"], "error": "",
+            "sent": sent_items, "total": total_items, "paths": sent_paths, "failures": [],
+        })
+        return True
+    finally:
+        if sess is not None:
+            try:
+                sess.close()
+            except Exception:
+                pass
+
+
 def send_macro(counts, macro=None, sleep_sec=ITEM_DELAY_SEC, reset_sleep_sec=RESET_DELAY_SEC):
-    """GET {MACRO}/reset → reset_sleep_sec 대기 → 감지된 빵마다 GET {MACRO}/{name} → sleep_sec 대기.
+    """감지 결과를 MacroDroid 로 전송 (v1.0.12: /tap 우선 + 레거시 자동 폴백).
+
+    · 웹훅 모드 auto/tap + coords.json 있음 → 범용 /tap 으로 한 클릭씩 보내고 응답(TAPOK:x,y)으로 확인.
+    · /tap 매크로가 아직 없거나(404 등) 응답이 다르거나 중간에 실패하면 이 주문 전체를
+      기존 레거시 웹훅(/reset → /{빵이름})으로 다시 보낸다.
+    · IGNORE_CLASSES에 든 빵은 전송 대상에서 빼고, 남는 빵이 없으면 /reset도 보내지 않는다.
+    · 웹훅 모드 legacy 또는 coords.json 없음 → 예전과 똑같이 레거시 웹훅만 사용.
+    Returns: 전송한 요청이 모두 성공했으면 True.
+    """
+    macro = (macro or MACRO).rstrip("/")
+    if requests is None:
+        return _send_macro_legacy(counts, macro, sleep_sec, reset_sleep_sec)
+
+    counts, ignored = filter_ignored(counts)
+    if ignored:
+        detail = ", ".join(f"{display_name(k)} ×{v}" for k, v in ignored.items())
+        print(f"⏭️ 임시 제외(오인식): {detail}")
+    if not counts or sum(v for v in counts.values()) <= 0:
+        print("⏭️ 전송할 빵이 없어 /reset 을 보내지 않습니다")
+        log_event("webhook_ok", webhook={
+            "ok": True, "skipped": True, "path": "", "status": None, "error": "",
+            "sent": 0, "total": 0, "paths": [], "failures": [],
+        })
+        return True
+
+    if _tap_should_try():
+        res = _send_tap_sequence(counts, macro, sleep_sec, reset_sleep_sec)
+        if res is not None:
+            return res
+        print("↩️ 레거시 웹훅으로 폴백: /reset + /{빵이름}")
+    return _send_macro_legacy(counts, macro, sleep_sec, reset_sleep_sec)
+
+
+def _send_macro_legacy(counts, macro=None, sleep_sec=ITEM_DELAY_SEC, reset_sleep_sec=RESET_DELAY_SEC):
+    """기존 방식: GET {MACRO}/reset → reset_sleep_sec 대기 → 감지된 빵마다 GET {MACRO}/{name} → sleep_sec 대기.
 
     IGNORE_CLASSES에 든 빵은 전송 대상에서 빼고, 남는 빵이 없으면 /reset도 보내지 않는다.
     개별 빵 요청의 실패·타임아웃은 기록만 하고 다음 빵으로 계속 진행한다(/reset 실패만 중단).
@@ -1766,12 +2091,19 @@ def poll_once(
 
 
 def main(argv=None):
-    global DELETE_AFTER_UPLOAD
+    global DELETE_AFTER_UPLOAD, WEBHOOK_MODE
     args = list(sys.argv[1:] if argv is None else argv)
 
     if "--no-delete-after-upload" in args:
         # v1.0.10: 업로드 성공 후 원본 삭제를 끈다(기본은 켬)
         DELETE_AFTER_UPLOAD = False
+
+    # v1.0.12: --webhook-mode legacy|tap|auto
+    for i, a in enumerate(args):
+        if a == "--webhook-mode" and i + 1 < len(args):
+            WEBHOOK_MODE = args[i + 1].strip().lower()
+        elif a.startswith("--webhook-mode="):
+            WEBHOOK_MODE = a.split("=", 1)[1].strip().lower()
 
     if "--help" in args or "-h" in args:
         print(USAGE)
@@ -1786,7 +2118,7 @@ def main(argv=None):
         if vers is None:
             return 1
         script_upd, model_upd = check_and_update(version=vers)
-        if not (script_upd or model_upd):
+        if not (script_upd or model_upd or _LAST_COORDS_UPDATED):
             print("✅ 지금 적용할 업데이트가 없어요.")
         return 0
     if "--upload-photos-now" in args:
@@ -1857,6 +2189,12 @@ def main(argv=None):
         "   원본 자동 삭제: "
         + ("켬 (실시간 사진 전체 + DCIM/Camera 백필, PUT 200/204 + 기록 저장 후)"
            if DELETE_AFTER_UPLOAD else "끔 (--no-delete-after-upload)")
+    )
+    _cm = coords_macros()
+    print(
+        f"   웹훅 모드: {webhook_mode()} · "
+        + (f"coords.json {len(_cm)}개 매크로 (/tap 우선, 실패 시 레거시 폴백)"
+           if _cm else "coords.json 없음 → 레거시 /reset·/빵이름") 
     )
     log_event("startup", watch_dirs=watch_dir_status(WATCH, EXTRA_WATCH_DIRS))
 

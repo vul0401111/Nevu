@@ -1,0 +1,398 @@
+{
+  "version": "1.0.0",
+  "updated_at": "2026-12-26T17:23:16+09:00",
+  "source": "MacroDroid_26_12_25_BakeryW_34.mdr",
+  "source_sha256": "fe2e5b3c17ebc2136ce32e75925790443be735ca6320a154daaf95a8ceee0be8",
+  "note": "베이커리 더블유 POS 클릭 좌표 시퀀스(px). 각 스텝 {x, y, wait_ms}: /tap?tap_x=x&tap_y=y 로 한 번 누른 뒤 wait_ms 대기",
+  "tap_path": "tap",
+  "tap_params": [
+    "tap_x",
+    "tap_y"
+  ],
+  "response_prefix": "TAPOK",
+  "macro_count": 33,
+  "step_count": 63,
+  "macros": {
+    "reset": [
+      {
+        "x": 1859,
+        "y": 290,
+        "wait_ms": 200
+      },
+      {
+        "x": 1859,
+        "y": 290,
+        "wait_ms": 200
+      },
+      {
+        "x": 1855,
+        "y": 287,
+        "wait_ms": 200
+      },
+      {
+        "x": 1859,
+        "y": 290,
+        "wait_ms": 200
+      },
+      {
+        "x": 1859,
+        "y": 290,
+        "wait_ms": 200
+      },
+      {
+        "x": 1859,
+        "y": 290,
+        "wait_ms": 200
+      },
+      {
+        "x": 1859,
+        "y": 290,
+        "wait_ms": 200
+      }
+    ],
+    "squid_baguette": [
+      {
+        "x": 152,
+        "y": 716,
+        "wait_ms": 160
+      }
+    ],
+    "croissant": [
+      {
+        "x": 367,
+        "y": 201,
+        "wait_ms": 200
+      },
+      {
+        "x": 824,
+        "y": 415,
+        "wait_ms": 200
+      },
+      {
+        "x": 168,
+        "y": 200,
+        "wait_ms": 160
+      }
+    ],
+    "sausage_bread": [
+      {
+        "x": 1059,
+        "y": 575,
+        "wait_ms": 160
+      }
+    ],
+    "choco_baguette": [
+      {
+        "x": 1045,
+        "y": 880,
+        "wait_ms": 160
+      }
+    ],
+    "mont_blanc": [
+      {
+        "x": 366,
+        "y": 559,
+        "wait_ms": 160
+      }
+    ],
+    "salt_bread": [
+      {
+        "x": 832,
+        "y": 419,
+        "wait_ms": 160
+      }
+    ],
+    "soboro": [
+      {
+        "x": 363,
+        "y": 881,
+        "wait_ms": 160
+      }
+    ],
+    "egg_salt": [
+      {
+        "x": 135,
+        "y": 572,
+        "wait_ms": 160
+      }
+    ],
+    "egg_tart": [
+      {
+        "x": 816,
+        "y": 195,
+        "wait_ms": 200
+      },
+      {
+        "x": 595,
+        "y": 416,
+        "wait_ms": 200
+      },
+      {
+        "x": 155,
+        "y": 180,
+        "wait_ms": 160
+      }
+    ],
+    "baguette": [
+      {
+        "x": 376,
+        "y": 200,
+        "wait_ms": 200
+      },
+      {
+        "x": 1292,
+        "y": 419,
+        "wait_ms": 200
+      },
+      {
+        "x": 155,
+        "y": 180,
+        "wait_ms": 160
+      }
+    ],
+    "red_bean": [
+      {
+        "x": 618,
+        "y": 867,
+        "wait_ms": 160
+      }
+    ],
+    "sweet_potato_bread": [
+      {
+        "x": 143,
+        "y": 416,
+        "wait_ms": 160
+      }
+    ],
+    "pain_au_suisse": [
+      {
+        "x": 372,
+        "y": 416,
+        "wait_ms": 160
+      }
+    ],
+    "pain_au_chocolat": [
+      {
+        "x": 600,
+        "y": 416,
+        "wait_ms": 160
+      }
+    ],
+    "pretzel": [
+      {
+        "x": 1285,
+        "y": 569,
+        "wait_ms": 160
+      }
+    ],
+    "cheese_france": [
+      {
+        "x": 372,
+        "y": 722,
+        "wait_ms": 160
+      }
+    ],
+    "potato_ciabatta": [
+      {
+        "x": 600,
+        "y": 722,
+        "wait_ms": 160
+      }
+    ],
+    "campagne": [
+      {
+        "x": 828,
+        "y": 722,
+        "wait_ms": 160
+      }
+    ],
+    "cheese_fondue": [
+      {
+        "x": 1285,
+        "y": 722,
+        "wait_ms": 160
+      }
+    ],
+    "morning_roll": [
+      {
+        "x": 143,
+        "y": 875,
+        "wait_ms": 160
+      }
+    ],
+    "green_onion_bread": [
+      {
+        "x": 828,
+        "y": 875,
+        "wait_ms": 160
+      }
+    ],
+    "chestnut_bread": [
+      {
+        "x": 372,
+        "y": 200,
+        "wait_ms": 200
+      },
+      {
+        "x": 600,
+        "y": 416,
+        "wait_ms": 200
+      },
+      {
+        "x": 160,
+        "y": 190,
+        "wait_ms": 160
+      }
+    ],
+    "cucumber_baguette": [
+      {
+        "x": 372,
+        "y": 200,
+        "wait_ms": 200
+      },
+      {
+        "x": 372,
+        "y": 569,
+        "wait_ms": 200
+      },
+      {
+        "x": 160,
+        "y": 190,
+        "wait_ms": 160
+      }
+    ],
+    "plain_scone": [
+      {
+        "x": 580,
+        "y": 195,
+        "wait_ms": 200
+      },
+      {
+        "x": 372,
+        "y": 416,
+        "wait_ms": 200
+      },
+      {
+        "x": 160,
+        "y": 190,
+        "wait_ms": 160
+      }
+    ],
+    "laugen_scone": [
+      {
+        "x": 580,
+        "y": 195,
+        "wait_ms": 200
+      },
+      {
+        "x": 600,
+        "y": 416,
+        "wait_ms": 200
+      },
+      {
+        "x": 160,
+        "y": 190,
+        "wait_ms": 160
+      }
+    ],
+    "choco_scone": [
+      {
+        "x": 580,
+        "y": 195,
+        "wait_ms": 200
+      },
+      {
+        "x": 828,
+        "y": 416,
+        "wait_ms": 200
+      },
+      {
+        "x": 160,
+        "y": 190,
+        "wait_ms": 160
+      }
+    ],
+    "choco_financier": [
+      {
+        "x": 580,
+        "y": 195,
+        "wait_ms": 200
+      },
+      {
+        "x": 1285,
+        "y": 569,
+        "wait_ms": 200
+      },
+      {
+        "x": 160,
+        "y": 190,
+        "wait_ms": 160
+      }
+    ],
+    "nutella_brownie_cookie": [
+      {
+        "x": 580,
+        "y": 195,
+        "wait_ms": 200
+      },
+      {
+        "x": 143,
+        "y": 722,
+        "wait_ms": 200
+      },
+      {
+        "x": 160,
+        "y": 190,
+        "wait_ms": 160
+      }
+    ],
+    "basque_tart": [
+      {
+        "x": 816,
+        "y": 195,
+        "wait_ms": 200
+      },
+      {
+        "x": 372,
+        "y": 416,
+        "wait_ms": 200
+      },
+      {
+        "x": 160,
+        "y": 190,
+        "wait_ms": 160
+      }
+    ],
+    "vanilla_kouign_amann": [
+      {
+        "x": 816,
+        "y": 195,
+        "wait_ms": 200
+      },
+      {
+        "x": 143,
+        "y": 569,
+        "wait_ms": 200
+      },
+      {
+        "x": 160,
+        "y": 190,
+        "wait_ms": 160
+      }
+    ],
+    "cream_salt_bread": [
+      {
+        "x": 1056,
+        "y": 416,
+        "wait_ms": 160
+      }
+    ],
+    "mentai_salt_bread": [
+      {
+        "x": 1285,
+        "y": 416,
+        "wait_ms": 160
+      }
+    ]
+  }
+}

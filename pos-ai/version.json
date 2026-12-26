@@ -1,10 +1,14 @@
 {
-  "script_version": "1.0.11",
+  "script_version": "1.0.12",
   "script_url": "https://vul0401111.github.io/Nevu/pos-ai/pos_yolo.py",
-  "script_sha256": "43a0cf95904adbb76edbaa458c7112d84359ce17ce21f8b86c54a3a18dcc9fb4",
+  "script_sha256": "22238cecbd1bb5cb03330327fa5362204aa48e15f683f0e57ebcbeb00f5801be",
   "model_version": "8.0.0-32class-v8",
   "model_url": "https://vul0401111.github.io/Nevu/pos-ai/best.onnx",
   "model_sha256": "0c107b27b8878430cdea7deaa491da1a2a82ceebb0ef2e65d1ec36c8bf2eb5ff",
   "model_size": 10620411,
-  "updated_at": "2026-12-26T11:18:57+09:00"
+  "updated_at": "2026-12-26T17:26:49+09:00",
+  "coords_version": "1.0.0",
+  "coords_url": "https://vul0401111.github.io/Nevu/pos-ai/coords.json",
+  "coords_sha256": "88cccb98873ab7a1bea3a40b1abb5bf538e4cf096bbfc57edd332a4fd5fe0353",
+  "coords_size": 6264
 }
