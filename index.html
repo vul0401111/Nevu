@@ -3825,11 +3825,11 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
     document.getElementById('paySummaryLabel').textContent = (viewMonth + 1) + '월 실지급 합계 (3.3% 공제 후)';
     const payWageHint = document.getElementById('payWageHint');
     if (payWageHint) {
-      const baseWage = defaultWageForYear(viewYear);
-      const baseLabel = viewYear >= 2027 ? '2027년 최저시급' : (viewYear === 2026 ? '2026년 최저시급' : '');
-      payWageHint.textContent = baseLabel
-        ? baseLabel + ' ' + baseWage.toLocaleString() + '원이 기본 시급이에요 · 칸에서 직접 바꾸면 바꾼 시급으로 계산해요'
-        : '기본 시급은 ' + baseWage.toLocaleString() + '원 · 칸에서 직접 바꾸면 바꾼 시급으로 계산해요';
+      payWageHint.textContent = viewYear >= 2027
+        ? '2027년 최저시급 10,700원이 기본 시급이에요 · 칸에서 직접 바꾸면 바꾼 시급으로 계산해요'
+        : (viewYear === 2026
+          ? '2026년 최저시급 10,320원이 기본 시급이에요 · 칸에서 직접 바꾸면 바꾼 시급으로 계산해요'
+          : '기본 시급은 ' + defaultWageForYear(viewYear).toLocaleString() + '원 · 칸에서 직접 바꾸면 바꾼 시급으로 계산해요');
     }
 
     let grandNet = 0;
