@@ -211,6 +211,16 @@ header {
 }
 .pay-summary .lbl { font-size: 13px; font-weight: 600; color: var(--quiet); }
 .pay-summary .val { font-size: 24px; font-weight: 800; letter-spacing: -0.02em; }
+.pay-note {
+  background: var(--fill);
+  border-radius: 12px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  font-weight: 600;
+  color: var(--quiet);
+}
 .pay-card {
   background: var(--fill);
   border-radius: 14px;
@@ -1540,6 +1550,7 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
       <div class="card-head">
         <h2>알바생별 총 근무시간 · 3.3% 정산</h2>
       </div>
+      <div class="pay-note" id="payWageHint">-</div>
       <div class="pay-summary">
         <span class="lbl" id="paySummaryLabel">이번 달 실지급 합계</span>
         <span class="val" id="paySummaryTotal">0원</span>
@@ -3790,11 +3801,36 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
     });
   }
 
+  /* 최저시급 기본값: 2026년 10,320원 · 2027년부터 10,700원.
+     시급 칸에서 사용자가 직접 바꾼 값(그 해 기본 시급과 다른 값)은 그대로 쓰고,
+     기본값만 보는 달의 연도에 맞춰 자동으로 바뀐다. */
+  const WAGE_2026 = 10320;
+  const WAGE_2027 = 10700;
+  function defaultWageForYear(y) { return y >= 2027 ? WAGE_2027 : WAGE_2026; }
+  function wageForMonth(w, y) {
+    const stored = Number(w && w.wage) || 0;
+    if (w && typeof w.wageCustom === 'boolean') {
+      if (w.wageCustom && stored > 0) return stored;
+      return defaultWageForYear(y);
+    }
+    /* wageCustom이 없는 예전 기록: 10320(예전 기본값)은 기본값으로 보고, 다른 값은 사용자가 정한 시급으로 본다 */
+    if (stored > 0 && stored !== WAGE_2026) return stored;
+    return defaultWageForYear(y);
+  }
+
   function renderPay(now) {
     const payList = document.getElementById('payList');
     if (!payList) return;
     payList.innerHTML = '';
     document.getElementById('paySummaryLabel').textContent = (viewMonth + 1) + '월 실지급 합계 (3.3% 공제 후)';
+    const payWageHint = document.getElementById('payWageHint');
+    if (payWageHint) {
+      const baseWage = defaultWageForYear(viewYear);
+      const baseLabel = viewYear >= 2027 ? '2027년 최저시급' : (viewYear === 2026 ? '2026년 최저시급' : '');
+      payWageHint.textContent = baseLabel
+        ? baseLabel + ' ' + baseWage.toLocaleString() + '원이 기본 시급이에요 · 칸에서 직접 바꾸면 바꾼 시급으로 계산해요'
+        : '기본 시급은 ' + baseWage.toLocaleString() + '원 · 칸에서 직접 바꾸면 바꾼 시급으로 계산해요';
+    }
 
     let grandNet = 0;
     workers.forEach(w => {
@@ -3802,7 +3838,7 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
       let totalMs = 0;
       monthShifts.forEach(s => { totalMs += ((s.end || now) - s.start); });
 
-      const wage = Number(w.wage) || 10320;
+      const wage = wageForMonth(w, viewYear);
       const gross = Math.round((totalMs / 3600000) * wage);
       const tax = Math.floor((gross * 0.033) / 10) * 10;
       const net = gross - tax;
@@ -3824,7 +3860,9 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
       wInp.inputMode = 'numeric';
       wInp.value = wage;
       wInp.onchange = () => {
-        w.wage = Math.max(0, Number(wInp.value) || 0);
+        const v = Math.max(0, Number(wInp.value) || 0);
+        w.wage = v;
+        w.wageCustom = v > 0 && v !== defaultWageForYear(viewYear);
         saveWorker(w);
         renderPay(Date.now());
       };
