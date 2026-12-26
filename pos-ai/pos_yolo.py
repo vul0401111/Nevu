@@ -34,6 +34,8 @@
   /DCIM/Camera 바로 아래에 있던 빵 사진만 지운다(Download·Pictures·MacroDroid 의 다른 파일 보호).
   업로드 실패·네트워크 오류·log_url.txt/photo_url.txt 없음 → 절대 지우지 않음.
   끄려면 실행 인자 --no-delete-after-upload 또는 DELETE_AFTER_UPLOAD = False.
+· v1.0.11: 32종 8차 모델(8.0.0-32class-v8) 대응 — 새 클래스 1종의 한글 표시 이름 추가
+  (앙버터 바게트 · anbutter_baguette)
 
 사용법:
   python ~/bakery-pos-ai/pos_yolo.py                    # 평소 실행 (감시 + 30분마다 업데이트 확인)
@@ -65,7 +67,7 @@ try:
 except ImportError:  # 설치 전 --help 등은 동작하도록
     requests = None
 
-VERSION = "1.0.10"
+VERSION = "1.0.11"
 SCRIPT_VERSION = VERSION
 
 # ── 경로 / 설정 ────────────────────────────────────────────────
@@ -133,6 +135,7 @@ DISPLAY_NAMES = {
     "sweet_potato_bread": "고구마빵",
     "cream_salt_bread": "생크림소금빵",
     "mentai_salt_bread": "명란소금빵",
+    "anbutter_baguette": "앙버터 바게트",
 }
 
 UPDATE_URL = "https://vul0401111.github.io/Nevu/pos-ai/version.json"
