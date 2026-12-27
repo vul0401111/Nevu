@@ -130,8 +130,28 @@ void handleIconChunk(int slot, int idx, int total, const String &data) {
 }
 
 // ---------------- Packet Parser ----------------
+// 온도 문자열("-3", "12")을 정수로 바꾼다. 빈 값·숫자가 아니면 false이고 기존 값을 건드리지 않는다.
+bool parseTempC(const String &s, int &out) {
+  int len = (int)s.length();
+  if (len == 0 || len > 6) return false;
+  int i = 0;
+  bool neg = false;
+  if (s[0] == '-') { neg = true; i = 1; }
+  if (i >= len) return false;
+  int v = 0;
+  for (; i < len; i++) {
+    char c = s[i];
+    if (c < '0' || c > '9') return false;
+    v = v * 10 + (c - '0');
+  }
+  if (neg) v = -v;
+  if (v < -90 || v > 70) return false;
+  out = v;
+  return true;
+}
+
 void parseNaviPacket(const String &line) {
-  // APP|DIR|DIST|ROAD|ETA|REM|CAM_SPD|CAM_DIST|TIME|SPEED|DIST2|TRIP|KM|ALT  (최대 14칸)
+  // APP|DIR|DIST|ROAD|ETA|REM|CAM_SPD|CAM_DIST|TIME|SPEED|DIST2|TRIP|KM|ALT|TEMP  (최대 15칸)
   static String parts[16];
   int count = 0;
   int start = 0;
@@ -230,6 +250,14 @@ void parseNaviPacket(const String &line) {
         if (am != navi.altM) { navi.altM = am; navi.dirty = true; }
       }
     }
+    // STAT|TIME|SPEED|TRIP_MIN|DIST_M|ALT_M|TEMP (TEMP는 맨 끝 선택 필드)
+    if (count >= 7) {
+      int tc;
+      if (parseTempC(parts[6], tc) && tc != navi.tempC) {
+        navi.tempC = tc;
+        navi.dirty = true;
+      }
+    }
     portEXIT_CRITICAL(&naviMux);
     return;
   }
@@ -255,6 +283,10 @@ void parseNaviPacket(const String &line) {
   if (count >= 12 && parts[11].length() > 0) navi.tripMin = parts[11].toInt();
   if (count >= 13 && parts[12].length() > 0) navi.distM   = parts[12].toInt();
   if (count >= 14 && parts[13].length() > 0) navi.altM    = parts[13].toInt();
+  if (count >= 15) {
+    int tc;
+    if (parseTempC(parts[14], tc)) navi.tempC = tc;
+  }
   navi.dirty = true;
   portEXIT_CRITICAL(&naviMux);
 }
@@ -287,6 +319,7 @@ class MyServerCallbacks : public BLEServerCallbacks {
     navi.tripMin = -1;
     navi.distM = -1;
     navi.altM = -9999;
+    navi.tempC = -999;
     navi.road = "잠시 배달중 입니다";
     navi.eta = "자동 재연결 대기 중";
     melon.title = "";

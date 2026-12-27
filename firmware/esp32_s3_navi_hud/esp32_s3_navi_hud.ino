@@ -12,8 +12,9 @@
  *  - Bottom: remaining distance + arrival time
  *
  * Phone -> board packets (fields added at the end, old formats still work):
- *  STAT|TIME|SPEED|TRIP_MIN|DIST_M|ALT_M
- *  APP|DIR|DIST|ROAD|ETA|REM|CAM_SPD|CAM_DIST|TIME|SPEED|DIST2|TRIP_MIN|DIST_M|ALT_M
+ *  STAT|TIME|SPEED|TRIP_MIN|DIST_M|ALT_M|TEMP
+ *  APP|DIR|DIST|ROAD|ETA|REM|CAM_SPD|CAM_DIST|TIME|SPEED|DIST2|TRIP_MIN|DIST_M|ALT_M|TEMP
+ *    TEMP = 현재 기온(°C, 정수). 비어 있거나 없으면 모름(-999)
  *  IMG1|idx|total|b64   48x48 turn icon
  *  IMG2|idx|total|b64   24x24 next turn icon
  *  IMGC|idx|total|b64   48x48 speed camera sign (opaque)
@@ -109,6 +110,7 @@ struct NaviState {
   int    tripMin = -1;      // 주행 시간(분), -1 = 아직 없음
   int    distM   = -1;      // 누적 거리(m), -1 = 아직 없음
   int    altM    = -9999;   // 고도(m), -1000 이하면 모름
+  int    tempC   = -999;    // 현재 기온(°C), -999 = 모름
   bool dirty     = true;
 };
 
@@ -158,6 +160,7 @@ portMUX_TYPE naviMux = portMUX_INITIALIZER_UNLOCKED;
 #define COL_LYRIC      0xCFF9   // 가사 현재 줄 (연한 연두)
 #define COL_LYRIC_DIM  0x5B8B   // 가사 전·다음 줄 (COL_LYRIC의 약 45% 밝기)
 #define COL_BTN        0x2945   // 이전/다음 버튼 회색
+#define COL_ICE        0x6E9F   // 영하·결빙 주의 현재 온도 (하늘색 #6ED2FF)
 
 // ---------------- Sketch tabs (split from single file; behavior unchanged) ----------------
 #include "gfx_text.h"

@@ -18,11 +18,14 @@ import android.os.Looper
 import android.os.ParcelUuid
 import android.util.Base64
 import androidx.core.app.ActivityCompat
+import java.net.HttpURLConnection
+import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.ArrayDeque
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 
 object BleNaviManager {
@@ -87,6 +90,27 @@ object BleNaviManager {
     private val tripLock = Any()
     private val distBuf = FloatArray(1)
 
+    // ---- 현재 온도 (Open-Meteo, 폰 GPS 위치 기준) ----
+    // 10분마다, 또는 1km 이상 이동했을 때(최소 60초 간격)만 새로 받아온다.
+    private const val TEMP_REFRESH_INTERVAL_MS = 10 * 60 * 1000L
+    private const val TEMP_MIN_RETRY_MS = 60 * 1000L
+    private const val TEMP_MOVE_REFRESH_M = 1000f
+    private val weatherLock = Any()
+    private val weatherExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "nevu-weather").apply { isDaemon = true }
+    }
+
+    @Volatile private var gpsLat = 0.0
+    @Volatile private var gpsLon = 0.0
+    @Volatile private var hasGpsFix = false
+    @Volatile private var tempC: Int? = null
+    private var tempFetching = false
+    private var tempLastFailed = false
+    private var tempLastAttemptMs = 0L
+    private var tempFetchedMs = 0L
+    private var tempFetchedLat = 0.0
+    private var tempFetchedLon = 0.0
+
     var onStatusChanged: ((String) -> Unit)? = null
     var onDebugLogChanged: ((String) -> Unit)? = null
     /** 보드가 TX로 보낸 OK|... / ERR|... 응답 한 줄을 MainActivity로 전달한다 */
@@ -141,6 +165,14 @@ object BleNaviManager {
         val fixMs = if (loc.time > 0L) loc.time else System.currentTimeMillis()
         val acc = if (loc.hasAccuracy()) loc.accuracy else 999f
 
+        // 날씨 조회에는 정확도가 너무 나쁘지 않은 고정만 쓴다 (네트워크 요청은 백그라운드 스레드)
+        if (acc <= 200f && (loc.latitude != 0.0 || loc.longitude != 0.0)) {
+            gpsLat = loc.latitude
+            gpsLon = loc.longitude
+            hasGpsFix = true
+            maybeRefreshTemperature()
+        }
+
         synchronized(tripLock) {
             if (loc.hasAltitude()) {
                 val a = loc.altitude.roundToInt()
@@ -180,6 +212,94 @@ object BleNaviManager {
     private fun tripMeters(): Int = synchronized(tripLock) { tripMeters.roundToInt() }
 
     private fun tripAlt(): Int = synchronized(tripLock) { tripAltM }
+
+    /** 보드로 보낼 온도 필드. 아직 받아온 값이 없으면 빈 문자열 */
+    private fun temperatureField(): String = tempC?.toString() ?: ""
+
+    /** STAT|TIME|SPEED|TRIP_MIN|DIST_M|ALT_M|TEMP */
+    private fun statPacket(): String =
+        "STAT|${currentTimeStr()}|${effectiveSpeed()}|${tripMinutes()}|${tripMeters()}|${tripAlt()}|${temperatureField()}"
+
+    private fun distanceMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Float {
+        val out = FloatArray(1)
+        Location.distanceBetween(lat1, lon1, lat2, lon2, out)
+        return out[0]
+    }
+
+    /** GPS 고정이 들어올 때마다 불린다. 조건(10분 경과 · 1km 이동 · 실패 후 60초)이 맞을 때만 새로 받아온다. */
+    private fun maybeRefreshTemperature() {
+        if (!hasGpsFix) return
+        val now = System.currentTimeMillis()
+        val lat: Double
+        val lon: Double
+        synchronized(weatherLock) {
+            if (tempFetching) return
+            val neverTried = tempLastAttemptMs == 0L
+            val sinceAttempt = now - tempLastAttemptMs
+            val sinceSuccess = if (tempFetchedMs == 0L) Long.MAX_VALUE else now - tempFetchedMs
+            val moved = if (tempFetchedMs == 0L) 0f else distanceMeters(tempFetchedLat, tempFetchedLon, gpsLat, gpsLon)
+            val due = neverTried ||
+                sinceSuccess >= TEMP_REFRESH_INTERVAL_MS ||
+                (tempLastFailed && sinceAttempt >= TEMP_MIN_RETRY_MS) ||
+                (sinceAttempt >= TEMP_MIN_RETRY_MS && moved >= TEMP_MOVE_REFRESH_M)
+            if (!due) return
+            tempFetching = true
+            tempLastFailed = false
+            tempLastAttemptMs = now
+            lat = gpsLat
+            lon = gpsLon
+        }
+        weatherExecutor.execute {
+            val fetched = fetchTemperature(lat, lon)
+            synchronized(weatherLock) {
+                tempFetching = false
+                if (fetched != null) {
+                    tempC = fetched
+                    tempFetchedMs = System.currentTimeMillis()
+                    tempFetchedLat = lat
+                    tempFetchedLon = lon
+                } else {
+                    tempLastFailed = true
+                }
+            }
+        }
+    }
+
+    /** Open-Meteo 현재 기온(°C, 정수 반올림). 실패하면 null을 돌려주고 이전 값은 그대로 둔다. */
+    private fun fetchTemperature(lat: Double, lon: Double): Int? {
+        var conn: HttpURLConnection? = null
+        try {
+            val url = URL(
+                String.format(
+                    Locale.US,
+                    "https://api.open-meteo.com/v1/forecast?latitude=%.5f&longitude=%.5f&current=temperature_2m&timezone=Asia%%2FSeoul",
+                    lat, lon
+                )
+            )
+            conn = (url.openConnection() as HttpURLConnection).apply {
+                connectTimeout = 5000
+                readTimeout = 5000
+                requestMethod = "GET"
+                setRequestProperty("Accept", "application/json")
+            }
+            if (conn.responseCode != HttpURLConnection.HTTP_OK) return null
+            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            // "current_units"의 "temperature_2m":"°C"가 아니라 숫자가 들어 있는 "current" 블록만 본다
+            val curIdx = body.indexOf("\"current\":")
+            val curPart = if (curIdx >= 0) body.substring(curIdx) else body
+            val m = Regex("\"temperature_2m\"\\s*:\\s*(-?\\d+(?:\\.\\d+)?)").find(curPart) ?: return null
+            val v = m.groupValues[1].toDoubleOrNull() ?: return null
+            if (v < -90.0 || v > 70.0) return null
+            return v.roundToInt()
+        } catch (_: Exception) {
+            return null
+        } finally {
+            try {
+                conn?.disconnect()
+            } catch (_: Exception) {
+            }
+        }
+    }
 
     /**
      * 주행 통계 초기화. BLE가 끊긴 뒤 5분 안에 다시 붙으면 이어서 계산한다.
@@ -231,7 +351,8 @@ object BleNaviManager {
             handler.post(object : Runnable {
                 override fun run() {
                     if (isConnected && rxChar != null) {
-                        writeRaw("STAT|${currentTimeStr()}|${effectiveSpeed()}|${tripMinutes()}|${tripMeters()}|${tripAlt()}")
+                        maybeRefreshTemperature()
+                        writeRaw(statPacket())
                     }
                     handler.postDelayed(this, 500L)
                 }
@@ -374,7 +495,7 @@ object BleNaviManager {
                             gatt.writeDescriptor(cccd)
                         }
                     } else {
-                        writeRaw("STAT|${currentTimeStr()}|${effectiveSpeed()}|${tripMinutes()}|${tripMeters()}|${tripAlt()}")
+                        writeRaw(statPacket())
                     }
                 } else {
                     notifyStatus("RX 특성 없음")
@@ -386,7 +507,7 @@ object BleNaviManager {
                 descriptor: BluetoothGattDescriptor,
                 status: Int
             ) {
-                writeRaw("STAT|${currentTimeStr()}|${effectiveSpeed()}|${tripMinutes()}|${tripMeters()}|${tripAlt()}")
+                writeRaw(statPacket())
             }
 
             override fun onCharacteristicChanged(
@@ -657,7 +778,7 @@ object BleNaviManager {
         }
 
         val spd = effectiveSpeed()
-        val fullPacket = "$basePacket|${currentTimeStr()}|$spd|$dist2|${tripMinutes()}|${tripMeters()}|${tripAlt()}"
+        val fullPacket = "$basePacket|${currentTimeStr()}|$spd|$dist2|${tripMinutes()}|${tripMeters()}|${tripAlt()}|${temperatureField()}"
         if (fullPacket == lastSentPacket) return
         lastSentPacket = fullPacket
 

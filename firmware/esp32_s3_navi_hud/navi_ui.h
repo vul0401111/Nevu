@@ -235,6 +235,49 @@ void drawRle4Centered(const uint8_t *rle, uint16_t len, uint16_t w, uint16_t h, 
 
 bool deliveryBlinkOn = true;
 
+// ---------------- 현재 온도 (맨 위, 상태줄 바로 위 중앙 = B안) ----------------
+// U8g2 폰트에는 '°' 글리프가 없으므로 숫자 + 작은 고리 + C 를 붙여 하나의 단위로 가운데 정렬한다.
+void drawDegreeRing(int cx, int cy, uint16_t col) {
+  canvas->fillCircle(cx, cy, 4, col);
+  canvas->fillCircle(cx, cy, 2, COL_BG);
+}
+
+void drawTempAt(int tempC) {
+  const int CX = LCD_WIDTH / 2;
+  // fub20_tr 숫자(높이 20px)는 y=25..44 에 앉는다: 위 9px(게이지 호), 아래 9px(상태줄) 여백
+  const int baseY = 45;
+  const uint8_t *font = u8g2_font_fub20_tr;
+  uint16_t col = (tempC <= 0) ? COL_ICE : RGB565_WHITE;
+
+  canvas->setFont(font);
+  canvas->setTextSize(1);
+  canvas->setTextColor(col);
+
+  String num = String(tempC);
+  int16_t nx1, ny1, cx1, cy1;
+  uint16_t nw, nh, cw, ch;
+  canvas->getTextBounds(num, 0, baseY, &nx1, &ny1, &nw, &nh);
+  canvas->getTextBounds("C", 0, baseY, &cx1, &cy1, &cw, &ch);
+
+  const int ringD = 9;   // '°' 고리 바깥 지름 (r=4)
+  const int gap = 2;
+  int totalW = (int)nw + gap + ringD + gap + (int)cw;
+  int left = CX - totalW / 2;
+
+  // 숫자
+  canvas->setCursor(left - nx1, baseY);
+  canvas->print(num);
+
+  // '°' 고리: 숫자 윗부분에 맞춘 위첨자 위치
+  int ringCx = left + (int)nw + gap + ringD / 2;
+  int ringCy = ny1 + 6;
+  drawDegreeRing(ringCx, ringCy, col);
+
+  // 단위 C
+  canvas->setCursor(left + (int)nw + gap + ringD + gap - cx1, baseY);
+  canvas->print("C");
+}
+
 // ---------------- Render Full Frame ----------------
 void renderHud(const NaviState &s) {
   canvas->fillScreen(COL_BG);
@@ -275,6 +318,11 @@ void renderHud(const NaviState &s) {
 
   canvas->drawCircle(CX, LCD_HEIGHT / 2, 231, COL_RIM);
   drawSpeedGauge((int)s.speed.toInt());
+
+  // ---- 현재 온도: 맨 위 상태줄 바로 위 중앙 (B안) ----
+  if (s.tempC > -999 && s.tempC < 100) {
+    drawTempAt(s.tempC);
+  }
 
   // ---- 상단 상태줄: 시각 · 주행시간 · 누적거리 ----
   String topLine = s.time;
