@@ -42,6 +42,8 @@
   한 클릭씩 보낸다(응답 본문 TAPOK:X,Y 로 좌표 전달 확인). /tap 이 없거나(404) 응답이 다르면
   기존 /reset + /{빵이름} 레거시 웹훅으로 그 주문을 통째로 재전송해 안전하게 동작한다.
   --webhook-mode legacy 로 강제 레거시 고정. coords.json 이 없어도 기존 방식 그대로.
+· v1.0.13: 34종 9차 모델(9.0.0-34class-v9) 대응 — 새 클래스 2종의 한글 표시 이름 추가
+  (플레인 휘낭시에 · plain_financier, 몽블랑 · mont_blanc)
 
 사용법:
   python ~/bakery-pos-ai/pos_yolo.py                    # 평소 실행 (감시 + 30분마다 업데이트 확인)
@@ -74,7 +76,7 @@ try:
 except ImportError:  # 설치 전 --help 등은 동작하도록
     requests = None
 
-VERSION = "1.0.12"
+VERSION = "1.0.13"
 SCRIPT_VERSION = VERSION
 
 # ── 경로 / 설정 ────────────────────────────────────────────────
@@ -156,6 +158,8 @@ DISPLAY_NAMES = {
     "cream_salt_bread": "생크림소금빵",
     "mentai_salt_bread": "명란소금빵",
     "anbutter_baguette": "앙버터 바게트",
+    "plain_financier": "플레인 휘낭시에",
+    "mont_blanc": "몽블랑",
 }
 
 UPDATE_URL = "https://vul0401111.github.io/Nevu/pos-ai/version.json"
