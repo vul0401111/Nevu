@@ -1,6 +1,6 @@
 {
-  "version": "1.0.1",
-  "updated_at": "2026-12-27T07:43:53+09:00",
+  "version": "1.0.2",
+  "updated_at": "2026-12-27T20:19:02+09:00",
   "source": "MacroDroid_26_12_25_BakeryW_34.mdr",
   "source_sha256": "fe2e5b3c17ebc2136ce32e75925790443be735ca6320a154daaf95a8ceee0be8",
   "note": "베이커리 더블유 POS 클릭 좌표 시퀀스(px). 각 스텝 {x, y, wait_ms}: /tap?tap_x=x&tap_y=y 로 한 번 누른 뒤 wait_ms 대기",
@@ -10,8 +10,8 @@
     "tap_y"
   ],
   "response_prefix": "TAPOK",
-  "macro_count": 34,
-  "step_count": 66,
+  "macro_count": 36,
+  "step_count": 70,
   "macros": {
     "reset": [
       {
@@ -402,6 +402,30 @@
       },
       {
         "x": 143,
+        "y": 569,
+        "wait_ms": 200
+      },
+      {
+        "x": 160,
+        "y": 190,
+        "wait_ms": 160
+      }
+    ],
+    "maple_cream_cheese": [
+      {
+        "x": 1056,
+        "y": 722,
+        "wait_ms": 160
+      }
+    ],
+    "plain_financier": [
+      {
+        "x": 580,
+        "y": 195,
+        "wait_ms": 200
+      },
+      {
+        "x": 1056,
         "y": 569,
         "wait_ms": 200
       },
