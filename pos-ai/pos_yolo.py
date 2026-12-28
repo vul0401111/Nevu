@@ -78,7 +78,7 @@ try:
 except ImportError:  # 설치 전 --help 등은 동작하도록
     requests = None
 
-VERSION = "1.0.14"
+VERSION = "1.0.15"
 SCRIPT_VERSION = VERSION
 
 # ── 경로 / 설정 ────────────────────────────────────────────────
@@ -2094,6 +2094,7 @@ def poll_once(
                 pass
             if send and counts:
                 send_fn(counts)
+            print("빵 촬영 준비 중")
     return done
 
 
