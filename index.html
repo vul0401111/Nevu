@@ -873,7 +873,8 @@ header {
   color: var(--on-key);
 }
 .empty { text-align: center; padding: 20px 8px; color: var(--quiet); font-size: 14px; }
-.worker-manage { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+.worker-manage { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 10px; }
+.worker-delete-lock { margin-right: auto; font-size: 12.5px; font-weight: 600; line-height: 1.4; color: var(--quiet); }
 
 /* 실시간 공유 */
 .sync-bar {
@@ -1823,6 +1824,7 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
   const PAST_LOCK_EDIT_MSG = '어제 이전 기록은 제과장님만 수정할 수 있어요';
   const PAST_LOCK_ADD_MSG = '어제 이전 기록은 제과장님만 추가할 수 있어요';
   const PAST_LOCK_NOTE = '지난 기록은 제과장님만 수정·삭제·추가할 수 있어요';
+  const WORKER_DELETE_LOCK_NOTE = '알바생 삭제는 제과장님만 가능';
 
   /* ===== 매장 채팅 (보내는 사람 · 메시지 정리 · 읽음/배지) ===== */
   function persistChatData() {
@@ -2471,8 +2473,8 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
     if (pinToggle) pinToggle.checked = pinnedNow;
     const pinDesc = document.getElementById('chatSenderPinDesc');
     if (pinDesc) pinDesc.textContent = pinnedNow
-      ? '제과장님 고정 — 채팅 발신자 고정 및 지난 근무기록 수정 가능'
-      : '자동 (매장: 현재 근무자) — 근무 중인 알바생 기본 · 지난 기록은 제과장님 고정 기기에서만 수정 가능';
+      ? '제과장님 고정 — 채팅 발신자 고정 · 지난 근무기록 수정 · 알바생 삭제 가능'
+      : '자동 (매장: 현재 근무자) — 근무 중인 알바생 기본 · 지난 기록 수정과 알바생 삭제는 제과장님 고정 기기에서만 가능';
     updateChatSyncUI();
   }
   function fillSettingsInputs() {
@@ -3007,6 +3009,8 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
 
   function saveWorker(w) { localStorage.setItem(WORKER_PREFIX + w.id, JSON.stringify(w)); scheduleUpload(); }
   function deleteWorker(id) {
+    /* 알바생 삭제(그 알바생의 모든 기록 포함)는 제과장님 고정 기기에서만 */
+    if (!canEditPastDates()) { confirmDeleteWorkerId = null; return; }
     localStorage.removeItem(WORKER_PREFIX + id);
     shifts.filter(s => s.workerId === id).forEach(s => localStorage.removeItem(SHIFT_PREFIX + s.id));
     workers = workers.filter(w => w.id !== id);
@@ -3133,6 +3137,8 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
     }
     /* 지난 기록 잠금: 권한이 없으면 열려 있던 지난 기록 수정·삭제 확인·추가 폼을 자동으로 닫는다 */
     if (!canEditPastDates()) {
+      /* 알바생 삭제 확인창도 권한이 없으면 자동으로 닫는다 */
+      confirmDeleteWorkerId = null;
       if (editingShiftId) {
         const es = shifts.find(s => s.id === editingShiftId);
         if (es && isShiftPast(es)) {
@@ -3215,7 +3221,16 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
     if (selW) {
       manage.style.display = 'flex';
       manage.innerHTML = '';
-      if (confirmDeleteWorkerId === selW.id) {
+      if (!canEditPastDates()) {
+        /* 알바생 삭제는 제과장님 고정 기기에서만: 삭제·삭제 확인 버튼 대신 잠김 안내만 표시 */
+        const lockNote = document.createElement('span');
+        lockNote.className = 'worker-delete-lock';
+        lockNote.textContent = WORKER_DELETE_LOCK_NOTE;
+        const lockBadge = document.createElement('span');
+        lockBadge.className = 'lock-badge';
+        lockBadge.textContent = '잠김';
+        manage.append(lockNote, lockBadge);
+      } else if (confirmDeleteWorkerId === selW.id) {
         const span = document.createElement('span');
         span.style.cssText = 'font-size:13px;color:var(--quiet);align-self:center;margin-right:auto;';
         span.textContent = selW.name + ' 삭제할까요? (기록 포함)';
