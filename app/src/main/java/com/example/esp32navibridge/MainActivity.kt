@@ -337,7 +337,7 @@ class MainActivity : ComponentActivity() {
         val captureNote = if (ScreenCaptureManager.isRunning) {
             " · 화면 캡처가 켜져 있어 티맵 아이콘이 우선될 수 있어요. 4번으로 캡처를 끄고 다시 눌러 주세요"
         } else {
-            " · 보드 화면에서 $label를 확인하세요"
+            " · 보드 화면에서 ${label}를 확인하세요"
         }
         Toast.makeText(this, "지하차도 옆길 테스트 보냄$captureNote", Toast.LENGTH_LONG).show()
     }
