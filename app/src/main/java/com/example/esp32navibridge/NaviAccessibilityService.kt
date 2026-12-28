@@ -338,9 +338,20 @@ class NaviAccessibilityService : AccessibilityService() {
 
         val sortedNodes = nodes.sortedBy { it.top }
         val bannerMaxY = if (isPipWindow) winBounds.top + winBounds.height() / 2 else (screenH * 0.22f).toInt()
+        val bannerNodes = sortedNodes.filter { it.top <= bannerMaxY }
         var dir: String? = null
-        for (n in sortedNodes) {
-            if (n.top <= bannerMaxY) {
+        // 배너에 '지하차도 옆길' 문구가 있으면 다른 노드의 '유턴'·회전 판정보다 우선한다
+        // (문구가 노드 하나에 있으면 그 노드 안에서, 여러 노드로 쪼개져 있으면 배너 전체 문구에서 방향을 본다)
+        for (n in bannerNodes) {
+            dir = detectUnderpassSideOrNull(n.text)
+            if (dir != null) break
+        }
+        if (dir == null) {
+            val bannerText = bannerNodes.joinToString(" ") { it.text }
+            dir = detectUnderpassSideOrNull(bannerText)
+        }
+        if (dir == null) {
+            for (n in bannerNodes) {
                 dir = detectDirectionOrNull(n.text)
                 if (dir != null) break
             }
@@ -629,7 +640,23 @@ class NaviAccessibilityService : AccessibilityService() {
         }
     }
 
+    /**
+     * '지하차도 옆길' 안내 문구면 전용 화살표 코드를, 아니면 null을 돌려준다.
+     * 티맵 "우측에 지하차도 옆길"/"지하차도 옆길 우회전", 네이버 "왼쪽/오른쪽에 지하차도 옆길" 모두 여기서 걸린다.
+     * 방향어가 없으면 기본값은 오른쪽(UNDERPASS_SIDE_RIGHT).
+     */
+    private fun detectUnderpassSideOrNull(txt: String): String? {
+        if (!txt.contains("지하차도 옆길") && !txt.contains("지하차도옆길")) return null
+        return when {
+            txt.contains("왼쪽") || txt.contains("좌측") || txt.contains("좌회전") -> "UNDERPASS_SIDE_LEFT"
+            txt.contains("오른쪽") || txt.contains("우측") || txt.contains("우회전") -> "UNDERPASS_SIDE_RIGHT"
+            else -> "UNDERPASS_SIDE_RIGHT"
+        }
+    }
+
     private fun detectDirectionOrNull(txt: String): String? {
+        // 지하차도 옆길 전용 판정 — 기존 유턴·회전 후보보다 먼저 본다 (일반 유턴/좌회전은 그대로)
+        detectUnderpassSideOrNull(txt)?.let { return it }
         val candidates = listOf(
             "유턴" to "UTURN",
             "U턴" to "UTURN",

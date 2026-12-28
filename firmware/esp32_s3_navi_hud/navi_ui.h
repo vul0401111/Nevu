@@ -66,6 +66,47 @@ void drawWaitIcon(int cx, int cy, uint16_t col) {
   canvas->fillCircle(cx, cy, 6, col);
 }
 
+// 지하차도 옆길 전용 회전 화살표 — E안
+//  : 왼쪽 지하차도 본선은 얇은 연회색 수직선, 가는 길은 S자로 한 칸 오른쪽 비켜 위로 직진하는 흰색 단일 굵은 화살표
+//  (work/hud-underpass-preview/make_preview.py 의 drawArrowUnderpassSide_E 와 같은 도형·좌표·두께·색)
+void drawArrowUnderpassSideE(int cx, int cy, uint16_t col, uint16_t bgCol, bool rightSide) {
+  int s = rightSide ? 1 : -1;
+  auto X  = [&](int dx) { return cx + s * dx; };
+  auto WX = [&](int dx, int w) { return rightSide ? cx + dx : cx - dx - w + 1; };
+  auto stroke = [&](float x0, float y0, float x1, float y1, int r) {
+    float d = sqrtf((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0));
+    int n = (int)(d / 0.5f);
+    if (n < 1) n = 1;
+    for (int i = 0; i <= n; i++) {
+      float t = (float)i / (float)n;
+      canvas->fillCircle(X((int)lroundf(x0 + (x1 - x0) * t)), cy + (int)lroundf(y0 + (y1 - y0) * t), r, col);
+    }
+  };
+
+  // 왼쪽: 지하차도 — 얇은 연회색 수직선
+  canvas->fillRoundRect(WX(-36, 6), cy - 34, 6, 74, 3, COL_DIM);
+
+  // 흰색 단일 굵은 화살표: 세로 → S자 우측 이동 → 다시 세로(위)
+  // p1 = [(-10, 37), (-10, 14)]
+  stroke(-10.0f, 37.0f, -10.0f, 14.0f, 9);
+  // 3차 베지어 (-10,14) (-10,-4) (22,0) (22,-18), 32분할
+  float px = -10.0f, py = 14.0f;
+  for (int i = 1; i <= 32; i++) {
+    float t = (float)i / 32.0f;
+    float u = 1.0f - t;
+    float bx = u * u * u * (-10.0f) + 3.0f * u * u * t * (-10.0f) + 3.0f * u * t * t * 22.0f + t * t * t * 22.0f;
+    float by = u * u * u * 14.0f + 3.0f * u * u * t * (-4.0f) + 3.0f * u * t * t * 0.0f + t * t * t * (-18.0f);
+    stroke(px, py, bx, by, 9);
+    px = bx;
+    py = by;
+  }
+  // p3 = [(22, -18), (22, -24)]
+  stroke(22.0f, -18.0f, 22.0f, -24.0f, 9);
+
+  // 화살촉: (22,-24) 기준 위쪽(-90°) 방향, 길이 26, 반폭 17
+  canvas->fillTriangle(X(22), cy - 50, X(39), cy - 24, X(5), cy - 24, col);
+}
+
 void drawTurnIconAt(int cx, int cy, const String &dir, uint16_t bgCol) {
   if (dir == "STRAIGHT")          drawArrowStraight(cx, cy, COL_ARROW);
   else if (dir == "LEFT")         drawArrowLeft(cx, cy, COL_ARROW, bgCol);
@@ -75,6 +116,8 @@ void drawTurnIconAt(int cx, int cy, const String &dir, uint16_t bgCol) {
   else if (dir == "UTURN")        drawArrowUTurn(cx, cy, COL_ARROW, bgCol);
   else if (dir == "ROUNDABOUT")   drawArrowRoundabout(cx, cy, COL_ARROW, bgCol);
   else if (dir == "ARRIVE")       drawArriveIcon(cx, cy, COL_ACCENT, bgCol);
+  else if (dir == "UNDERPASS_SIDE_RIGHT") drawArrowUnderpassSideE(cx, cy, COL_ARROW, bgCol, true);
+  else if (dir == "UNDERPASS_SIDE_LEFT")  drawArrowUnderpassSideE(cx, cy, COL_ARROW, bgCol, false);
   else                            drawWaitIcon(cx, cy, COL_MUTED);
 }
 

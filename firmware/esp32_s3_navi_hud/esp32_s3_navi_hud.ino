@@ -161,6 +161,7 @@ portMUX_TYPE naviMux = portMUX_INITIALIZER_UNLOCKED;
 #define COL_LYRIC_DIM  0x5B8B   // 가사 전·다음 줄 (COL_LYRIC의 약 45% 밝기)
 #define COL_BTN        0x2945   // 이전/다음 버튼 회색
 #define COL_ICE        0x6E9F   // 영하·결빙 주의 현재 온도 (하늘색 #6ED2FF)
+#define COL_DIM        0x8C71   // 지하차도 옆길 아이콘의 지하차도 본선 (연한 회색 #8C71)
 
 // ---------------- Sketch tabs (split from single file; behavior unchanged) ----------------
 #include "gfx_text.h"

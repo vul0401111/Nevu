@@ -84,6 +84,14 @@ class NaviNotificationListener : NotificationListenerService() {
     }
 
     private fun detectDirectionOrNull(txt: String): String? {
+        // 지하차도 옆길 안내 문구는 기존 유턴 판정보다 먼저 전용 화살표로 보낸다
+        if (txt.contains("지하차도 옆길") || txt.contains("지하차도옆길")) {
+            return when {
+                txt.contains("왼쪽") || txt.contains("좌측") || txt.contains("좌회전") -> "UNDERPASS_SIDE_LEFT"
+                txt.contains("오른쪽") || txt.contains("우측") || txt.contains("우회전") -> "UNDERPASS_SIDE_RIGHT"
+                else -> "UNDERPASS_SIDE_RIGHT"
+            }
+        }
         return when {
             txt.contains("유턴") || txt.contains("U턴") -> "UTURN"
             txt.contains("회전교차로") -> "ROUNDABOUT"
