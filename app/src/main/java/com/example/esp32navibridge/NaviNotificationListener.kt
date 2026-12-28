@@ -52,8 +52,11 @@ class NaviNotificationListener : NotificationListenerService() {
         val combined = listOf(title, bigText, text, subText).filter { it.isNotEmpty() }.joinToString(" ")
         if (combined.isEmpty()) return
 
+        // 앱 화면의 '최근 안내 원문' 디버그 칸에 보여 줄 알림 원문
+        BleNaviManager.updateNotifRawDebug(appCode, combined)
+
         // Ignore non-navigation status/promo notifications so they don't overwrite active nav
-        val dir = detectDirectionOrNull(combined)
+        val dir = detectDirectionOrNull(combined, appCode)
         val distances = extractAllDistances(combined)
         val hasNavInfo = dir != null || distances.isNotEmpty() ||
             combined.contains("안내") || combined.contains("방면") || combined.contains("도착")
@@ -83,14 +86,13 @@ class NaviNotificationListener : NotificationListenerService() {
         }
     }
 
-    private fun detectDirectionOrNull(txt: String): String? {
-        // 지하차도 옆길 안내 문구는 기존 유턴 판정보다 먼저 전용 화살표로 보낸다
-        if (txt.contains("지하차도 옆길") || txt.contains("지하차도옆길")) {
-            return when {
-                txt.contains("왼쪽") || txt.contains("좌측") || txt.contains("좌회전") -> "UNDERPASS_SIDE_LEFT"
-                txt.contains("오른쪽") || txt.contains("우측") || txt.contains("우회전") -> "UNDERPASS_SIDE_RIGHT"
-                else -> "UNDERPASS_SIDE_RIGHT"
-            }
+    private fun detectDirectionOrNull(txt: String, appCode: String): String? {
+        // 지하차도 옆길 안내 문구는 기존 유턴 판정보다 먼저 전용 화살표로 보낸다.
+        // 방향어가 없는 '지하차도 옆길'이면(네이버) 다른 회전 문구로 대신하지 않고 null로 둔다.
+        if (UnderpassSide.hasMention(txt)) {
+            val side = UnderpassSide.detect(txt, appCode)
+            BleNaviManager.noteUnderpassEvent(appCode, "알림", txt, side)
+            return side
         }
         return when {
             txt.contains("유턴") || txt.contains("U턴") -> "UTURN"

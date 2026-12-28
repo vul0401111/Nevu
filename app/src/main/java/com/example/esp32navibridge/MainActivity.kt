@@ -29,6 +29,7 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var statusView: TextView
     private lateinit var debugView: TextView
+    private lateinit var rawDebugView: TextView
     private lateinit var nowPlayingView: TextView
     private lateinit var notiBtn: Button
     private lateinit var captureBtn: Button
@@ -197,6 +198,16 @@ class MainActivity : ComponentActivity() {
             setPadding(0, 0, 0, 16)
         }
 
+        // 네이버·티맵이 실제로 내려 주는 안내 원문(화면 글자·알림)을 그대로 보여 주는 디버그 칸
+        rawDebugView = TextView(this).apply {
+            text = BleNaviManager.rawDebugText()
+            textSize = 12f
+            setTextIsSelectable(true)
+            setPadding(24, 16, 24, 16)
+            setBackgroundColor(0x14000000)
+            maxLines = 16
+        }
+
         // ---- 보드 무선 업데이트 (OTA) 카드 ----
         val otaTitle = TextView(this).apply {
             text = "보드 무선 업데이트 (OTA)"
@@ -297,6 +308,7 @@ class MainActivity : ComponentActivity() {
         layout.addView(btnTest)
         layout.addView(testUnderpassRow)
         layout.addView(testUnderpassHint)
+        layout.addView(rawDebugView)
         layout.addView(scroll)
         setContentView(layout)
 
@@ -305,6 +317,9 @@ class MainActivity : ComponentActivity() {
         }
         BleNaviManager.onDebugLogChanged = { msg ->
             debugView.text = msg
+        }
+        BleNaviManager.onRawDebugChanged = { msg ->
+            if (::rawDebugView.isInitialized) rawDebugView.text = msg
         }
         BleNaviManager.onOtaResponse = { msg ->
             val text = when (msg) {
@@ -426,6 +441,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         updateCaptureButton()
         updateNotificationAccessUi()
+        if (::rawDebugView.isInitialized) rawDebugView.text = BleNaviManager.rawDebugText()
         // 알림 접근 권한이 있으면 멜론 재생 상태 감시를 시작한다
         if (isNotificationAccessEnabled()) {
             NowPlayingManager.start(
@@ -459,6 +475,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         ScreenCaptureManager.removeStateListener(captureStateListener)
+        BleNaviManager.onRawDebugChanged = null
         BleNaviManager.onOtaResponse = null
         super.onDestroy()
     }

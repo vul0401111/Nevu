@@ -279,6 +279,8 @@ class NaviAccessibilityService : AccessibilityService() {
         lastRunMs = now
 
         val rawNodes = mutableListOf<TextNode>()
+        // 앱 화면의 '최근 안내 원문' 디버그 칸에 보여 줄 원문(글자 + contentDescription) 목록
+        val rawDebug = mutableListOf<Pair<Int, String>>()
         var foundPkg: String? = null
         var winBounds = Rect()
 
@@ -290,7 +292,7 @@ class NaviAccessibilityService : AccessibilityService() {
                 if (pkg.contains("tmap") || pkg.contains("nmap")) {
                     foundPkg = pkg
                     win.getBoundsInScreen(winBounds)
-                    collectTextNodes(root, rawNodes)
+                    collectTextNodes(root, rawNodes, rawDebug)
                 }
                 root.recycle()
             }
@@ -302,7 +304,7 @@ class NaviAccessibilityService : AccessibilityService() {
             if (pkg.contains("tmap") || pkg.contains("nmap")) {
                 foundPkg = pkg
                 root.getBoundsInScreen(winBounds)
-                collectTextNodes(root, rawNodes)
+                collectTextNodes(root, rawNodes, rawDebug)
             }
             root.recycle()
         }
@@ -318,6 +320,11 @@ class NaviAccessibilityService : AccessibilityService() {
         if (rawNodes.isEmpty()) return
 
         val appCode = if (pkg.contains("tmap")) "TMAP" else "NAVER"
+        if (rawDebug.isNotEmpty()) {
+            rawDebug.sortBy { it.first }
+            val sample = rawDebug.take(30).joinToString(" | ") { "${it.first}:${it.second}" }
+            BleNaviManager.updateNaviRawDebug(appCode, sample)
+        }
         rawNodes.sortWith(compareBy<TextNode> { it.top }.thenBy { it.left })
         val nodes = mergeSplitUnits(rawNodes)
 
@@ -342,23 +349,42 @@ class NaviAccessibilityService : AccessibilityService() {
         var dir: String? = null
         // 배너에 '지하차도 옆길' 문구가 있으면 다른 노드의 '유턴'·회전 판정보다 우선한다
         // (문구가 노드 하나에 있으면 그 노드 안에서, 여러 노드로 쪼개져 있으면 배너 전체 문구에서 방향을 본다)
+        var underpassRaw: String? = null
+        var underpassSide: String? = null
         for (n in bannerNodes) {
-            dir = detectUnderpassSideOrNull(n.text)
-            if (dir != null) break
+            val side = UnderpassSide.detect(n.text, appCode)
+            if (side != null) {
+                dir = side
+                underpassRaw = n.text
+                underpassSide = side
+                break
+            }
         }
-        if (dir == null) {
+        if (underpassRaw == null) {
             val bannerText = bannerNodes.joinToString(" ") { it.text }
-            dir = detectUnderpassSideOrNull(bannerText)
+            val side = UnderpassSide.detect(bannerText, appCode)
+            if (side != null) {
+                dir = side
+                underpassRaw = bannerText
+                underpassSide = side
+            } else if (UnderpassSide.hasMention(bannerText)) {
+                // 방향어가 없는 '지하차도 옆길' 안내 (네이버는 추측하지 않는다)
+                underpassRaw = bannerText
+            }
         }
-        if (dir == null) {
+        val underpassMentioned = underpassRaw != null
+        if (underpassMentioned) {
+            BleNaviManager.noteUnderpassEvent(appCode, "화면", underpassRaw.orEmpty(), underpassSide)
+        }
+        if (dir == null && !underpassMentioned) {
             for (n in bannerNodes) {
-                dir = detectDirectionOrNull(n.text)
+                dir = detectDirectionOrNull(n.text, appCode)
                 if (dir != null) break
             }
         }
-        if (dir == null) {
+        if (dir == null && !underpassMentioned) {
             val allText = sortedNodes.joinToString(" ") { it.text }
-            dir = detectDirectionOrNull(allText)
+            dir = detectDirectionOrNull(allText, appCode)
         }
 
         val distRegex = Regex("""(\d+(?:\.\d+)?\s*(?:km|m|Km|M|KM))""")
@@ -621,7 +647,11 @@ class NaviAccessibilityService : AccessibilityService() {
         return true
     }
 
-    private fun collectTextNodes(node: AccessibilityNodeInfo, out: MutableList<TextNode>) {
+    private fun collectTextNodes(
+        node: AccessibilityNodeInfo,
+        out: MutableList<TextNode>,
+        debug: MutableList<Pair<Int, String>>? = null
+    ) {
         val text = node.text?.toString()?.trim().orEmpty()
         val desc = node.contentDescription?.toString()?.trim().orEmpty()
         val rect = Rect()
@@ -629,34 +659,25 @@ class NaviAccessibilityService : AccessibilityService() {
 
         if (text.isNotEmpty()) {
             out.add(TextNode(rect.top, rect.left, text, rect.right, rect.bottom))
+            if (debug != null) {
+                val descPart = if (desc.isNotEmpty() && desc != text) " [desc:$desc]" else ""
+                debug.add(rect.top to (text + descPart))
+            }
         } else if (desc.isNotEmpty()) {
             out.add(TextNode(rect.top, rect.left, desc, rect.right, rect.bottom))
+            if (debug != null) debug.add(rect.top to "[desc]$desc")
         }
 
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
-            collectTextNodes(child, out)
+            collectTextNodes(child, out, debug)
             child.recycle()
         }
     }
 
-    /**
-     * '지하차도 옆길' 안내 문구면 전용 화살표 코드를, 아니면 null을 돌려준다.
-     * 티맵 "우측에 지하차도 옆길"/"지하차도 옆길 우회전", 네이버 "왼쪽/오른쪽에 지하차도 옆길" 모두 여기서 걸린다.
-     * 방향어가 없으면 기본값은 오른쪽(UNDERPASS_SIDE_RIGHT).
-     */
-    private fun detectUnderpassSideOrNull(txt: String): String? {
-        if (!txt.contains("지하차도 옆길") && !txt.contains("지하차도옆길")) return null
-        return when {
-            txt.contains("왼쪽") || txt.contains("좌측") || txt.contains("좌회전") -> "UNDERPASS_SIDE_LEFT"
-            txt.contains("오른쪽") || txt.contains("우측") || txt.contains("우회전") -> "UNDERPASS_SIDE_RIGHT"
-            else -> "UNDERPASS_SIDE_RIGHT"
-        }
-    }
-
-    private fun detectDirectionOrNull(txt: String): String? {
+    private fun detectDirectionOrNull(txt: String, appCode: String): String? {
         // 지하차도 옆길 전용 판정 — 기존 유턴·회전 후보보다 먼저 본다 (일반 유턴/좌회전은 그대로)
-        detectUnderpassSideOrNull(txt)?.let { return it }
+        UnderpassSide.detect(txt, appCode)?.let { return it }
         val candidates = listOf(
             "유턴" to "UTURN",
             "U턴" to "UTURN",

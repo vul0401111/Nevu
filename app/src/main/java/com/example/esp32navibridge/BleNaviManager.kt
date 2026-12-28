@@ -115,8 +115,91 @@ object BleNaviManager {
     var onDebugLogChanged: ((String) -> Unit)? = null
     /** 보드가 TX로 보낸 OK|... / ERR|... 응답 한 줄을 MainActivity로 전달한다 */
     var onOtaResponse: ((String) -> Unit)? = null
+    /** 앱 화면의 '최근 안내 원문' 디버그 칸 갱신 */
+    var onRawDebugChanged: ((String) -> Unit)? = null
     var lastDebugLog: String = "아직 읽은 내비 화면 없음"
         private set
+
+    // ---- 최근 안내 원문 디버그 (지하차도 옆길 좌/우 판정 확인용) ----
+    private val rawDebugLock = Any()
+    private var rawAccApp = ""
+    private var rawAccText = ""
+    private var rawAccAtMs = 0L
+    private var rawNotiApp = ""
+    private var rawNotiText = ""
+    private var rawNotiAtMs = 0L
+    private var rawUnderpassLine = ""
+    private var rawUnderpassSig = ""
+
+    private fun fmtDebugTime(ms: Long): String {
+        if (ms <= 0L) return "--:--:--"
+        return SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date(ms))
+    }
+
+    fun rawDebugText(): String = synchronized(rawDebugLock) {
+        val acc = if (rawAccText.isEmpty()) "아직 없음" else "${fmtDebugTime(rawAccAtMs)} $rawAccApp $rawAccText"
+        val noti = if (rawNotiText.isEmpty()) "아직 없음" else "${fmtDebugTime(rawNotiAtMs)} $rawNotiApp $rawNotiText"
+        val up = rawUnderpassLine.ifEmpty { "기록 없음" }
+        "최근 안내 원문 (디버그)\n· 화면(접근성): $acc\n· 알림: $noti\n· 지하차도 옆길 판정: $up"
+    }
+
+    private fun notifyRawDebug() {
+        val text = rawDebugText()
+        handler.post { onRawDebugChanged?.invoke(text) }
+    }
+
+    /** 접근성 서비스가 읽은 화면 원문(글자·contentDescription)을 기록한다 */
+    fun updateNaviRawDebug(appCode: String, sample: String) {
+        val line = sample.take(500)
+        val changed = synchronized(rawDebugLock) {
+            if (rawAccApp == appCode && rawAccText == line) {
+                false
+            } else {
+                rawAccApp = appCode
+                rawAccText = line
+                rawAccAtMs = System.currentTimeMillis()
+                true
+            }
+        }
+        if (changed) notifyRawDebug()
+    }
+
+    /** 네이버/티맵 알림 원문(제목·본문·긴 본문·보조)을 기록한다 */
+    fun updateNotifRawDebug(appCode: String, combined: String) {
+        val line = combined.take(300)
+        val changed = synchronized(rawDebugLock) {
+            if (rawNotiApp == appCode && rawNotiText == line) {
+                false
+            } else {
+                rawNotiApp = appCode
+                rawNotiText = line
+                rawNotiAtMs = System.currentTimeMillis()
+                true
+            }
+        }
+        if (changed) notifyRawDebug()
+    }
+
+    /** '지하차도 옆길' 안내를 읽었을 때 그 원문과 판정 결과를 기록한다 */
+    fun noteUnderpassEvent(appCode: String, source: String, raw: String, side: String?) {
+        val clean = raw.replace("\n", " ").trim().take(140)
+        val sig = "$appCode|$source|$clean|$side"
+        val verdict = when (side) {
+            UnderpassSide.LEFT -> "왼쪽 옆길 화살표"
+            UnderpassSide.RIGHT -> "오른쪽 옆길 화살표"
+            else -> "방향어 없음 → 추측 안 함(이전 화살표 유지)"
+        }
+        val changed = synchronized(rawDebugLock) {
+            if (rawUnderpassSig == sig) {
+                false
+            } else {
+                rawUnderpassSig = sig
+                rawUnderpassLine = "${fmtDebugTime(System.currentTimeMillis())} $appCode($source) \"$clean\" → $verdict"
+                true
+            }
+        }
+        if (changed) notifyRawDebug()
+    }
 
     private fun notifyStatus(msg: String) {
         handler.post { onStatusChanged?.invoke(msg) }
