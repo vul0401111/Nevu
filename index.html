@@ -618,6 +618,31 @@ header {
   min-width: 0;
 }
 .day-head-title .day-total { color: var(--green); }
+.day-lock-note {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--quiet);
+  background: var(--fill);
+  border-radius: 10px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+}
+.lock-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--quiet);
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.mini-cell.locked { opacity: .28; cursor: not-allowed; }
+.mini-cell.locked:active { transform: none; }
 .log-list { display: flex; flex-direction: column; gap: 6px; }
 .log-row {
   background: var(--fill);
@@ -1513,6 +1538,8 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
       <button type="button" class="month-pay-link" id="monthPayLink">정산 요약 →</button>
     </div>
     <div class="day-head" id="dayHead"></div>
+    <div class="day-lock-note" id="dayLockNote" style="display:none"></div>
+    <div class="form-msg" id="dayLockAlert" role="status" style="display:none;margin-bottom:8px;"></div>
     <div class="manual-box" id="manualBox" style="display:none"></div>
     <div class="log-list" id="logList"></div>
   </section>
@@ -1782,6 +1809,20 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
   function dateKeyOf(y, m, d) {
     return y + '-' + String(m + 1).padStart(2, '0') + '-' + String(d).padStart(2, '0');
   }
+
+  /* ===== 지난 날짜(어제 이전) 근무기록 잠금 =====
+     제과장님 고정 기기(chatSenderPin === '제과장님')만 어제 이전 기록을 수정·삭제·추가할 수 있다.
+     오늘·미래 날짜는 매장 태블릿에서도 기존처럼 가능. */
+  function localDateKeyOf(ts) {
+    const d = new Date(ts);
+    return dateKeyOf(d.getFullYear(), d.getMonth(), d.getDate());
+  }
+  function canEditPastDates() { return isChatSenderPinned(); }
+  function isPastDateKey(dateKey) { return !!dateKey && dateKey < todayKey(); }
+  function isShiftPast(s) { return !!s && isPastDateKey(localDateKeyOf(s.start)); }
+  const PAST_LOCK_EDIT_MSG = '어제 이전 기록은 제과장님만 수정할 수 있어요';
+  const PAST_LOCK_ADD_MSG = '어제 이전 기록은 제과장님만 추가할 수 있어요';
+  const PAST_LOCK_NOTE = '지난 기록은 제과장님만 수정·삭제·추가할 수 있어요';
 
   /* ===== 매장 채팅 (보내는 사람 · 메시지 정리 · 읽음/배지) ===== */
   function persistChatData() {
@@ -2430,8 +2471,8 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
     if (pinToggle) pinToggle.checked = pinnedNow;
     const pinDesc = document.getElementById('chatSenderPinDesc');
     if (pinDesc) pinDesc.textContent = pinnedNow
-      ? '제과장님 고정 — 채팅 보내는 사람이 제과장님으로 고정돼요'
-      : '자동 (매장: 현재 근무자) — 근무 중인 알바생이 기본으로 선택돼요';
+      ? '제과장님 고정 — 채팅 발신자 고정 및 지난 근무기록 수정 가능'
+      : '자동 (매장: 현재 근무자) — 근무 중인 알바생 기본 · 지난 기록은 제과장님 고정 기기에서만 수정 가능';
     updateChatSyncUI();
   }
   function fillSettingsInputs() {
@@ -2861,6 +2902,8 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
     const chatPinToggle = document.getElementById('chatSenderPinToggle');
     if (chatPinToggle) chatPinToggle.onchange = (e) => {
       setChatSenderPin(e.target.checked ? CHAT_OWNER_LABEL : '');
+      editFormMsg = '';
+      editFormMsgShiftId = null;
       render();
     };
     document.getElementById('cbUploadBtn').onclick = async () => {
@@ -2974,6 +3017,8 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
   }
   function saveShift(s) { localStorage.setItem(SHIFT_PREFIX + s.id, JSON.stringify(s)); scheduleUpload(); }
   function deleteShift(id) {
+    const target = shifts.find(x => x.id === id);
+    if (target && !canEditPastDates() && isShiftPast(target)) { confirmDeleteShiftId = null; return; }
     localStorage.removeItem(SHIFT_PREFIX + id);
     shifts = shifts.filter(s => s.id !== id);
     confirmDeleteShiftId = null;
@@ -3085,6 +3130,26 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
     if (!selectedDay) {
       const tNow = new Date();
       selectedDay = (tNow.getFullYear() === viewYear && tNow.getMonth() === viewMonth) ? tNow.getDate() : 1;
+    }
+    /* 지난 기록 잠금: 권한이 없으면 열려 있던 지난 기록 수정·삭제 확인·추가 폼을 자동으로 닫는다 */
+    if (!canEditPastDates()) {
+      if (editingShiftId) {
+        const es = shifts.find(s => s.id === editingShiftId);
+        if (es && isShiftPast(es)) {
+          editingShiftId = null;
+          /* 저장 시도가 막혀 남긴 안내(editFormMsg)는 아래 잠금 경고줄에 그대로 보여 준다 */
+          if (!(editFormMsg && editFormMsgShiftId === es.id)) { editFormMsg = ''; editFormMsgShiftId = null; }
+        }
+      }
+      if (confirmDeleteShiftId) {
+        const ds = shifts.find(s => s.id === confirmDeleteShiftId);
+        if (ds && isShiftPast(ds)) confirmDeleteShiftId = null;
+      }
+      Array.from(pickDates).forEach(k => { if (isPastDateKey(k)) pickDates.delete(k); });
+      if (addingDayRecord && isPastDateKey(dateKeyOf(viewYear, viewMonth, selectedDay))) {
+        addingDayRecord = false;
+        pickDates = new Set();
+      }
     }
     updateNowLine();
     document.getElementById('monthLabel').textContent = viewYear + '년 ' + (viewMonth + 1) + '월';
@@ -3255,6 +3320,8 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
         selectedDay = d;
         addingDayRecord = false;
         pickDates = new Set();
+        editFormMsg = '';
+        editFormMsgShiftId = null;
         render();
       };
       calGrid.appendChild(cell);
@@ -3294,22 +3361,47 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
     }
     dayHead.appendChild(headLeft);
 
+    const selectedDayKey = dateKeyOf(viewYear, viewMonth, selectedDay);
+    /* 매장 태블릿(제과장님 고정 아님)에서는 어제 이전 날짜의 추가·수정·삭제를 잠근다 */
+    const dayLocked = !canEditPastDates() && isPastDateKey(selectedDayKey);
+    const dayLockNote = document.getElementById('dayLockNote');
+    if (dayLockNote) {
+      dayLockNote.style.display = dayLocked ? '' : 'none';
+      dayLockNote.textContent = dayLocked ? PAST_LOCK_NOTE : '';
+    }
+    /* 수정 저장 가드에 막힌 뒤 안내: 어제 이전 기록 수정 폼을 저장하려다 차단된 메시지 */
+    const dayLockAlert = document.getElementById('dayLockAlert');
+    if (dayLockAlert) {
+      const blockedShift = editFormMsgShiftId ? shifts.find(s => s.id === editFormMsgShiftId) : null;
+      const alertText = (!canEditPastDates() && editFormMsg && blockedShift && isShiftPast(blockedShift)) ? editFormMsg : '';
+      dayLockAlert.style.display = alertText ? '' : 'none';
+      dayLockAlert.textContent = alertText;
+    }
+
     if (selectedDay && workers.length > 0) {
-      const addDayBtn = document.createElement('button');
-      addDayBtn.type = 'button';
-      addDayBtn.className = 'sub-btn';
-      addDayBtn.textContent = addingDayRecord ? '닫기' : '+ 이 날 기록 추가';
-      addDayBtn.onclick = () => {
-        addingDayRecord = !addingDayRecord;
-        if (addingDayRecord) openAddForm();
-        else pickDates = new Set();
-        render();
-      };
-      dayHead.appendChild(addDayBtn);
+      if (dayLocked) {
+        const lockBadge = document.createElement('span');
+        lockBadge.className = 'lock-badge';
+        lockBadge.textContent = '잠김';
+        dayHead.appendChild(lockBadge);
+      } else {
+        const addDayBtn = document.createElement('button');
+        addDayBtn.type = 'button';
+        addDayBtn.className = 'sub-btn';
+        addDayBtn.textContent = addingDayRecord ? '닫기' : '+ 이 날 기록 추가';
+        addDayBtn.onclick = () => {
+          if (!addingDayRecord && !canEditPastDates() && isPastDateKey(selectedDayKey)) return;
+          addingDayRecord = !addingDayRecord;
+          if (addingDayRecord) openAddForm();
+          else pickDates = new Set();
+          render();
+        };
+        dayHead.appendChild(addDayBtn);
+      }
     }
 
     const manualBox = document.getElementById('manualBox');
-    if (selectedDay && addingDayRecord && workers.length > 0) {
+    if (selectedDay && addingDayRecord && workers.length > 0 && !dayLocked) {
       manualBox.style.display = 'flex';
       manualBox.innerHTML = '';
 
@@ -3384,6 +3476,8 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
       for (let d = 1; d <= mDays; d++) {
         const key = dateKeyOf(pickYear, pickMonth, d);
         const dow = (mFirstDow + d - 1) % 7;
+        /* 제과장님 고정 기기가 아니면 어제 이전 날짜는 선택할 수 없다 */
+        const pastLocked = !canEditPastDates() && isPastDateKey(key);
         const cell = document.createElement('button');
         cell.type = 'button';
         let cls = 'mini-cell';
@@ -3391,10 +3485,14 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
         if (pickYear === todayD.getFullYear() && pickMonth === todayD.getMonth() && d === todayD.getDate()) cls += ' today';
         if (workerDays.has(d)) cls += ' has-data';
         if (pickDates.has(key)) cls += ' pick';
+        if (pastLocked) cls += ' locked';
         cell.className = cls;
         cell.textContent = d;
+        cell.disabled = pastLocked;
         cell.setAttribute('aria-pressed', pickDates.has(key) ? 'true' : 'false');
+        cell.setAttribute('aria-disabled', pastLocked ? 'true' : 'false');
         cell.onclick = () => {
+          if (pastLocked) return;
           if (pickDates.has(key)) pickDates.delete(key);
           else pickDates.add(key);
           addFormMsg = '';
@@ -3432,12 +3530,16 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
       const monthWeekKeys = [];
       for (let d = 1; d <= mDays; d++) {
         const dow = (mFirstDow + d - 1) % 7;
-        if (dow >= 1 && dow <= 5) monthWeekKeys.push(dateKeyOf(pickYear, pickMonth, d));
+        if (dow < 1 || dow > 5) continue;
+        const k = dateKeyOf(pickYear, pickMonth, d);
+        if (!canEditPastDates() && isPastDateKey(k)) continue;
+        monthWeekKeys.push(k);
       }
       const allWeekdaysOn = monthWeekKeys.length > 0 && monthWeekKeys.every(k => pickDates.has(k));
       const weekdayB = document.createElement('button');
       weekdayB.type = 'button';
       weekdayB.textContent = allWeekdaysOn ? '이 달 월~금 해제' : '이 달 월~금';
+      weekdayB.disabled = monthWeekKeys.length === 0;
       weekdayB.onclick = () => {
         if (allWeekdaysOn) monthWeekKeys.forEach(k => pickDates.delete(k));
         else monthWeekKeys.forEach(k => pickDates.add(k));
@@ -3496,7 +3598,16 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
 
       // 선택된 모든 날짜에 같은 내용으로 저장
       const saveForDates = (sh, eh, openEnded) => {
-        const keys = Array.from(pickDates).sort();
+        let keys = Array.from(pickDates).sort();
+        if (!canEditPastDates()) {
+          keys = keys.filter(k => !isPastDateKey(k));
+          if (keys.length === 0) {
+            addFormMsg = PAST_LOCK_ADD_MSG;
+            addFormMsgOk = false;
+            render();
+            return;
+          }
+        }
         if (keys.length === 0) return;
         const workerId = wSel.value;
         const savedKeys = [];
@@ -3668,31 +3779,42 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
       durSpan.className = 'log-dur';
       durSpan.textContent = dur;
 
-      const editBtn = document.createElement('button');
-      editBtn.className = 'icon-btn';
-      editBtn.textContent = editingShiftId === s.id ? '닫기' : '수정';
-      editBtn.onclick = () => {
-        editingShiftId = editingShiftId === s.id ? null : s.id;
-        confirmDeleteShiftId = null;
-        editFormMsg = '';
-        editFormMsgShiftId = null;
-        render();
-      };
+      /* 매장 태블릿(제과장님 고정 아님)에서는 어제 이전 기록의 수정·삭제 버튼을 숨긴다 */
+      const pastLocked = !canEditPastDates() && isShiftPast(s);
+      if (pastLocked) {
+        const lockSpan = document.createElement('span');
+        lockSpan.className = 'lock-badge';
+        lockSpan.textContent = '잠김';
+        right.append(durSpan, lockSpan);
+      } else {
+        const editBtn = document.createElement('button');
+        editBtn.className = 'icon-btn';
+        editBtn.textContent = editingShiftId === s.id ? '닫기' : '수정';
+        editBtn.onclick = () => {
+          if (!canEditPastDates() && isShiftPast(s)) { editingShiftId = null; render(); return; }
+          editingShiftId = editingShiftId === s.id ? null : s.id;
+          confirmDeleteShiftId = null;
+          editFormMsg = '';
+          editFormMsgShiftId = null;
+          render();
+        };
 
-      const delBtn = document.createElement('button');
-      delBtn.className = 'icon-btn danger';
-      delBtn.textContent = confirmDeleteShiftId === s.id ? '확인' : '삭제';
-      delBtn.onclick = () => {
-        if (confirmDeleteShiftId === s.id) deleteShift(s.id);
-        else confirmDeleteShiftId = s.id;
-        render();
-      };
+        const delBtn = document.createElement('button');
+        delBtn.className = 'icon-btn danger';
+        delBtn.textContent = confirmDeleteShiftId === s.id ? '확인' : '삭제';
+        delBtn.onclick = () => {
+          if (!canEditPastDates() && isShiftPast(s)) { confirmDeleteShiftId = null; render(); return; }
+          if (confirmDeleteShiftId === s.id) deleteShift(s.id);
+          else confirmDeleteShiftId = s.id;
+          render();
+        };
 
-      right.append(durSpan, editBtn, delBtn);
+        right.append(durSpan, editBtn, delBtn);
+      }
       topLine.append(main, right);
       card.appendChild(topLine);
 
-      if (editingShiftId === s.id) {
+      if (!pastLocked && editingShiftId === s.id) {
         const eb = document.createElement('div');
         eb.className = 'edit-box';
         const makeEditHour = (defH, allowEmpty) => {
@@ -3727,6 +3849,18 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
 
         // 수정 저장: 자기 자신(s.id)은 제외하고 같은 알바생의 다른 기록과 겹치면 저장 막기
         const applyEdit = (newStart, newEnd) => {
+          /* 매장 태블릿: 기존 기록이 어제 이전이거나 바뀌는 날짜가 어제 이전이면 저장 차단 */
+          if (!canEditPastDates()) {
+            const touchesPast = isPastDateKey(localDateKeyOf(s.start)) ||
+              isPastDateKey(localDateKeyOf(newStart)) ||
+              ((newEnd !== null && newEnd !== undefined) && isPastDateKey(localDateKeyOf(newEnd)));
+            if (touchesPast) {
+              editFormMsg = PAST_LOCK_EDIT_MSG;
+              editFormMsgShiftId = s.id;
+              render();
+              return;
+            }
+          }
           const conflict = findOverlapShift(s.workerId, newStart, newEnd, s.id);
           if (conflict) {
             editFormMsg = '다른 기록과 시간이 겹쳐요 (' + formatHM(conflict.start) + '~' + (conflict.end ? formatHM(conflict.end) : '근무중') + ')';
