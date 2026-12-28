@@ -140,7 +140,7 @@ object BleNaviManager {
         val acc = if (rawAccText.isEmpty()) "아직 없음" else "${fmtDebugTime(rawAccAtMs)} $rawAccApp $rawAccText"
         val noti = if (rawNotiText.isEmpty()) "아직 없음" else "${fmtDebugTime(rawNotiAtMs)} $rawNotiApp $rawNotiText"
         val up = rawUnderpassLine.ifEmpty { "기록 없음" }
-        "최근 안내 원문 (디버그)\n· 화면(접근성): $acc\n· 알림: $noti\n· 지하차도 옆길 판정: $up"
+        "최근 안내 원문 (디버그)\n· 지하차도 옆길 판정: $up\n· 화면(접근성): $acc\n· 알림: $noti"
     }
 
     private fun notifyRawDebug() {
@@ -150,7 +150,7 @@ object BleNaviManager {
 
     /** 접근성 서비스가 읽은 화면 원문(글자·contentDescription)을 기록한다 */
     fun updateNaviRawDebug(appCode: String, sample: String) {
-        val line = sample.take(500)
+        val line = sample.take(300)
         val changed = synchronized(rawDebugLock) {
             if (rawAccApp == appCode && rawAccText == line) {
                 false
@@ -166,7 +166,7 @@ object BleNaviManager {
 
     /** 네이버/티맵 알림 원문(제목·본문·긴 본문·보조)을 기록한다 */
     fun updateNotifRawDebug(appCode: String, combined: String) {
-        val line = combined.take(300)
+        val line = combined.take(180)
         val changed = synchronized(rawDebugLock) {
             if (rawNotiApp == appCode && rawNotiText == line) {
                 false
