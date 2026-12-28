@@ -769,6 +769,29 @@ object BleNaviManager {
         sendPacketWithExtra(context, basePacket, "")
     }
 
+    /**
+     * 테스트 버튼 전용 강제 전송.
+     * 같은 버튼을 연속으로 눌러도(lastSentPacket와 같아도) 매번 보드로 내보낸다.
+     * 일반 내비 패킷(sendPacket)의 중복 억제는 건드리지 않는다.
+     * @return 전송 큐에 넣었으면 true, 블루투스 미연결이면 false
+     */
+    @SuppressLint("MissingPermission")
+    fun sendTestPacket(context: Context, basePacket: String): Boolean {
+        startTelemetry(context)
+        if (!isConnected || rxChar == null || bluetoothGatt == null) {
+            ensureConnected(context)
+            return false
+        }
+
+        val spd = effectiveSpeed()
+        val fullPacket = "$basePacket|${currentTimeStr()}|$spd||${tripMinutes()}|${tripMeters()}|${tripAlt()}|${temperatureField()}"
+        lastSentPacket = fullPacket
+
+        writeRaw(fullPacket)
+        updateDebugLog("테스트 전송: $fullPacket\n$lastDebugLog")
+        return true
+    }
+
     @SuppressLint("MissingPermission")
     private fun sendPacketWithExtra(context: Context, basePacket: String, dist2: String) {
         startTelemetry(context)

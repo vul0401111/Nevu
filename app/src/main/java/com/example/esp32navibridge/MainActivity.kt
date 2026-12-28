@@ -177,6 +177,26 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        // 지하차도 옆길 화살표(펌웨어 1.0.8+) 테스트 — 좌/우 각각 강제 전송
+        val btnTestUnderpassRight = Button(this).apply {
+            text = "지하차도 옆길 테스트: 우회전 (오른쪽 옆길 화살표)"
+            setOnClickListener { sendUnderpassTest("UNDERPASS_SIDE_RIGHT", "오른쪽 옆길 화살표") }
+        }
+        val btnTestUnderpassLeft = Button(this).apply {
+            text = "지하차도 옆길 테스트: 좌회전 (왼쪽 옆길 화살표)"
+            setOnClickListener { sendUnderpassTest("UNDERPASS_SIDE_LEFT", "왼쪽 옆길 화살표") }
+        }
+        val testUnderpassRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(btnTestUnderpassRight, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(btnTestUnderpassLeft, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        val testUnderpassHint = TextView(this).apply {
+            text = "※ 지하차도 옆길 화살표는 화면 캡처(4번)가 켜져 있으면 티맵 아이콘이 우선되어 안 보여요. 4번 버튼으로 화면 캡처를 끈 상태에서 눌러 확인하세요."
+            textSize = 12f
+            setPadding(0, 0, 0, 16)
+        }
+
         // ---- 보드 무선 업데이트 (OTA) 카드 ----
         val otaTitle = TextView(this).apply {
             text = "보드 무선 업데이트 (OTA)"
@@ -275,6 +295,8 @@ class MainActivity : ComponentActivity() {
         layout.addView(captureBtn)
         layout.addView(nowPlayingView)
         layout.addView(btnTest)
+        layout.addView(testUnderpassRow)
+        layout.addView(testUnderpassHint)
         layout.addView(scroll)
         setContentView(layout)
 
@@ -294,6 +316,30 @@ class MainActivity : ComponentActivity() {
             if (::otaStatusView.isInitialized) showOtaStatus(text)
         }
         ScreenCaptureManager.addStateListener(captureStateListener)
+    }
+
+    /** 지하차도 옆길 화살표 테스트 패킷을 강제로 보낸다 (같은 버튼 연타해도 매번 전송) */
+    private fun sendUnderpassTest(dir: String, label: String) {
+        if (!BleNaviManager.isEspConnected()) {
+            Toast.makeText(this, "보드와 블루투스 연결이 안 돼 있어요 · 먼저 3번 버튼으로 연결해 주세요", Toast.LENGTH_LONG).show()
+            BleNaviManager.ensureConnected(this)
+            return
+        }
+        val road = if (dir == "UNDERPASS_SIDE_LEFT") "지하차도 옆길 좌회전" else "지하차도 옆길 우회전"
+        val ok = BleNaviManager.sendTestPacket(
+            this,
+            "TMAP|$dir|62m|$road|20:30 도착|7.1km|50|374m"
+        )
+        if (!ok) {
+            Toast.makeText(this, "보내지 못했어요 · 블루투스 연결을 확인해 주세요", Toast.LENGTH_LONG).show()
+            return
+        }
+        val captureNote = if (ScreenCaptureManager.isRunning) {
+            " · 화면 캡처가 켜져 있어 티맵 아이콘이 우선될 수 있어요. 4번으로 캡처를 끄고 다시 눌러 주세요"
+        } else {
+            " · 보드 화면에서 $label를 확인하세요"
+        }
+        Toast.makeText(this, "지하차도 옆길 테스트 보냄$captureNote", Toast.LENGTH_LONG).show()
     }
 
     // ---- 보드 무선 업데이트 (OTA) ----
