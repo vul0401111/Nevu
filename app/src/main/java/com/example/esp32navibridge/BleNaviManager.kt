@@ -140,10 +140,14 @@ object BleNaviManager {
         val acc = if (rawAccText.isEmpty()) "아직 없음" else "${fmtDebugTime(rawAccAtMs)} $rawAccApp $rawAccText"
         val noti = if (rawNotiText.isEmpty()) "아직 없음" else "${fmtDebugTime(rawNotiAtMs)} $rawNotiApp $rawNotiText"
         val up = rawUnderpassLine.ifEmpty { "기록 없음" }
-        "최근 안내 원문 (디버그)\n· 지하차도 옆길 판정: $up\n· 화면(접근성): $acc\n· 알림: $noti"
+        val capOn = if (ScreenCaptureManager.isRunning) "ON" else "OFF"
+        val fullNavi = ScreenCaptureManager.isFullNaviVisible()
+        val img1At = ScreenCaptureManager.lastImg1SentMs()
+        val img1 = if (img1At > 0L) fmtDebugTime(img1At) else "--:--:--"
+        "최근 안내 원문 (디버그)\n· 캡처: $capOn, 전체내비=$fullNavi, IMG1전송=$img1\n· 지하차도 옆길 판정: $up\n· 화면(접근성): $acc\n· 알림: $noti"
     }
 
-    private fun notifyRawDebug() {
+    fun notifyRawDebug() {
         val text = rawDebugText()
         handler.post { onRawDebugChanged?.invoke(text) }
     }
@@ -785,6 +789,15 @@ object BleNaviManager {
             activeRoad = road
         }
         flushMergedPacket(context)
+    }
+
+    /**
+     * 접근성으로 내비 창을 보고 있다는 사실만 갱신한다.
+     * 네이버지도처럼 거리·방향 글자가 안 읽히는 순간에도 화면 캡처(isNaviOnScreen)가 10초 만에 끊기지 않게 한다.
+     */
+    fun noteNaviAccessibilitySeen(appCode: String) {
+        lastAccTimeMs = System.currentTimeMillis()
+        activeApp = appCode
     }
 
     fun updateFromAccessibility(

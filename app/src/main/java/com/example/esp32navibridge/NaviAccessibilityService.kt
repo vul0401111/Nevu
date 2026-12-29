@@ -317,9 +317,29 @@ class NaviAccessibilityService : AccessibilityService() {
             }
             return
         }
-        if (rawNodes.isEmpty()) return
-
         val appCode = if (pkg.contains("tmap")) "TMAP" else "NAVER"
+        if (rawNodes.isEmpty()) {
+            // 내비 창은 떠 있지만 글자 노드를 하나도 못 읽는 순간에도 창 위치·전체화면 여부와
+            // '내비 화면에 있음' 시각은 갱신한다 (layoutAtMs 2.5초·isNaviOnScreen 10초 만료로 화면 캡처가 끊기지 않게)
+            if (winBounds.width() > 0 && winBounds.height() > 0) {
+                val sh = resources.displayMetrics.heightPixels.coerceAtLeast(1)
+                val pipNow = winBounds.height() in 100..(sh * 0.45f).toInt()
+                try {
+                    ScreenCaptureManager.updateLayout(
+                        left = winBounds.left,
+                        top = winBounds.top,
+                        width = winBounds.width(),
+                        height = winBounds.height(),
+                        pip = pipNow,
+                        cameraTextRect = null,
+                        fullForeground = !pipNow && winBounds.height() >= (sh * 0.60f).toInt()
+                    )
+                    BleNaviManager.noteNaviAccessibilitySeen(appCode)
+                } catch (t: Throwable) {
+                }
+            }
+            return
+        }
         if (rawDebug.isNotEmpty()) {
             rawDebug.sortBy { it.first }
             val sample = rawDebug.take(30).joinToString(" | ") { "${it.first}:${it.second}" }
@@ -515,10 +535,6 @@ class NaviAccessibilityService : AccessibilityService() {
             BleNaviManager.clearRemaining(applicationContext)
         }
 
-        if (turnDist.isEmpty() && camSpd.isEmpty() && camDist.isEmpty() && remDist.isEmpty() && dir == null) {
-            return
-        }
-
         val resolvedCamRect = camSpdRect ?: camDistRect?.let { dr ->
             val side = (screenW * 0.210f).toInt().coerceAtLeast(100)
             val cx = dr.centerX()
@@ -527,7 +543,9 @@ class NaviAccessibilityService : AccessibilityService() {
             Rect(cx - side / 2, cy - side / 2, cx + side / 2, cy + side / 2)
         }
 
-        // 화면 캡처(옵션 1)가 자를 위치를 정확히 잡을 수 있게 창 위치와 카메라 표지 위치를 넘긴다
+        // 화면 캡처(옵션 1)가 자를 위치를 정확히 잡을 수 있게 창 위치와 카메라 표지 위치를 넘긴다.
+        // 조기 return 보다 먼저 호출해야 한다: 네이버지도처럼 거리·방향 글자가 안 읽히는 순간에도
+        // fullNaviVisible이 유지돼 화살표(IMG1/IMG2) 캡처가 끊기지 않는다 (Build #32 수정)
         try {
             val isFullScreenNavi = !isPipWindow && winBounds.height() >= (screenH * 0.60f).toInt()
             ScreenCaptureManager.updateLayout(
@@ -540,6 +558,15 @@ class NaviAccessibilityService : AccessibilityService() {
                 fullForeground = isFullScreenNavi
             )
         } catch (t: Throwable) {
+        }
+
+        if (turnDist.isEmpty() && camSpd.isEmpty() && camDist.isEmpty() && remDist.isEmpty() && dir == null) {
+            // 글자는 비었지만 내비 화면은 떠 있다 — 화면 캡처의 isNaviOnScreen(10초)이 만료되지 않게 시각만 갱신
+            try {
+                BleNaviManager.noteNaviAccessibilitySeen(appCode)
+            } catch (t: Throwable) {
+            }
+            return
         }
 
         BleNaviManager.updateFromAccessibility(

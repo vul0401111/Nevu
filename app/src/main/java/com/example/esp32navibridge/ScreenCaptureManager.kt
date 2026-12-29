@@ -49,8 +49,9 @@ object ScreenCaptureManager {
     private const val IMG1_CY = 0.105f
     private const val IMG1_SIDE = 0.18f
     // 2번(다음 안내 작은 화살표) : 안내판 아래 두 번째 줄 왼쪽
+    // 네이버지도 스크린샷 실측(2026-12-29): 작은 화살표 cx=0.1002, cy=0.1880 → CY만 0.193 → 0.188 보정
     private const val IMG2_CX = 0.10f
-    private const val IMG2_CY = 0.193f
+    private const val IMG2_CY = 0.188f
     private const val IMG2_SIDE = 0.075f
     // 과속카메라 표지 (글자 위치를 못 읽었을 때 쓰는 기본값)
     // CY: 표지 원이 위로 잘리지 않도록 0.298 → 0.306으로 조금 내렸다
@@ -130,6 +131,9 @@ object ScreenCaptureManager {
     private var hashM = -1
     private var ticksSinceResend = 0
     private var minimapTick = 0
+    // 마지막으로 IMG1(1차 회전 화살표)을 실제로 보낸 시각 (디버그 칸 표시용)
+    @Volatile
+    private var lastImg1SentMs = 0L
 
     // ---------------- 시작 / 종료 ----------------
 
@@ -227,10 +231,12 @@ object ScreenCaptureManager {
         hashC = -1
         hashM = -1
         minimapTick = 0
+        lastImg1SentMs = 0L
         synchronized(immediateLock) { immediateThrottle.reset() }
         isRunning = true
         h.postDelayed(tick, 1200L)
         notifyState()
+        notifyCaptureDebug()
         return true
     }
 
@@ -267,7 +273,9 @@ object ScreenCaptureManager {
         hashC = -1
         hashM = -1
         minimapTick = 0
+        lastImg1SentMs = 0L
         if (wasRunning) notifyState()
+        notifyCaptureDebug()
     }
 
     private fun releaseProjection() {
@@ -313,8 +321,24 @@ object ScreenCaptureManager {
     @Volatile
     private var fullNaviVisible: Boolean = false
 
+    /** 디버그 칸 표시용: 전체 화면 내비가 보인다고 판정 중인지 */
+    fun isFullNaviVisible(): Boolean = fullNaviVisible
+
+    /** 디버그 칸 표시용: 마지막 IMG1 전송 시각(ms). 보낸 적 없으면 0 */
+    fun lastImg1SentMs(): Long = lastImg1SentMs
+
+    private fun notifyCaptureDebug() {
+        try {
+            BleNaviManager.notifyRawDebug()
+        } catch (t: Throwable) {
+        }
+    }
+
     fun setFullNaviVisible(visible: Boolean) {
-        fullNaviVisible = visible
+        if (fullNaviVisible != visible) {
+            fullNaviVisible = visible
+            notifyCaptureDebug()
+        }
     }
 
     /**
@@ -335,10 +359,13 @@ object ScreenCaptureManager {
         winW = width
         winH = height
         isPip = pip
-        fullNaviVisible = fullForeground && !pip
+        val newFull = fullForeground && !pip
+        val fullChanged = fullNaviVisible != newFull
+        fullNaviVisible = newFull
         hasCamRect = cameraTextRect != null
         if (cameraTextRect != null) camRect.set(cameraTextRect) else camRect.setEmpty()
         layoutAtMs = System.currentTimeMillis()
+        if (fullChanged) notifyCaptureDebug()
     }
 
     // ---------------- 캡처 루프 ----------------
@@ -550,6 +577,10 @@ object ScreenCaptureManager {
 
         val ctx = appCtx ?: return
         BleNaviManager.sendIcon(ctx, tag, bytes)
+        if (tag == TAG_IMG1) {
+            lastImg1SentMs = System.currentTimeMillis()
+            notifyCaptureDebug()
+        }
     }
 
     // ---------------- RGB332 변환 ----------------
