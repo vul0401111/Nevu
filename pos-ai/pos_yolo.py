@@ -46,6 +46,9 @@
   (플레인 휘낭시에 · plain_financier, 몽블랑 · mont_blanc)
 · v1.0.14: 35종 11차 모델(11.0.0-35class-v11) 대응 — 새 클래스 1종의 한글 표시 이름 추가
   (메이플 크림치즈빵 · maple_cream_cheese)
+· v1.0.15: 인식이 끝나면 콘솔에 "빵 촬영 준비 중" 문구를 출력
+· v1.0.16: 36종 12차 모델(12.0.0-36class-v12) 대응 — 새 클래스 1종의 한글 표시 이름 추가
+  (페스츄리 맘모스빵 · pastry_mammoth)
 
 사용법:
   python ~/bakery-pos-ai/pos_yolo.py                    # 평소 실행 (감시 + 30분마다 업데이트 확인)
@@ -78,7 +81,7 @@ try:
 except ImportError:  # 설치 전 --help 등은 동작하도록
     requests = None
 
-VERSION = "1.0.15"
+VERSION = "1.0.16"
 SCRIPT_VERSION = VERSION
 
 # ── 경로 / 설정 ────────────────────────────────────────────────
@@ -163,6 +166,7 @@ DISPLAY_NAMES = {
     "plain_financier": "플레인 휘낭시에",
     "mont_blanc": "몽블랑",
     "maple_cream_cheese": "메이플 크림치즈빵",
+    "pastry_mammoth": "페스츄리 맘모스빵",
 }
 
 UPDATE_URL = "https://vul0401111.github.io/Nevu/pos-ai/version.json"
