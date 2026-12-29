@@ -75,6 +75,13 @@ object ScreenCaptureManager {
     // 접근성 이벤트로 바로 캡처할 때의 최소 간격. 이벤트가 몰려도 120ms에 한 번만 캡처한다
     private const val IMMEDIATE_MIN_INTERVAL_MS = 120L
     private const val LAYOUT_FRESH_MS = 20000L
+    // 접근성 이벤트가 신호 대기 등으로 2.5초 넘게 안 와도 캡처가 멈추지 않게 10초로 완화 (Build #33)
+    private const val LAYOUT_EXPIRE_MS = 10000L
+    // 디버그 칸 표시용 captureOnce() 결과 사유
+    private const val REASON_NOT_FULL = "전체내비=false"
+    private const val SEND_SENT = 1
+    private const val SEND_SAME = 0
+    private const val SEND_NONE = -1
     // 미니맵 전송 간격 (0.25초 틱 기준 8틱 = 2.0초). BLE 대역폭을 글자에 양보한다
     private const val MINIMAP_EVERY_TICKS = 8
     // 전송 큐가 이만큼 밀려 있으면 이번 미니맵은 건너뛴다
@@ -134,6 +141,11 @@ object ScreenCaptureManager {
     // 마지막으로 IMG1(1차 회전 화살표)을 실제로 보낸 시각 (디버그 칸 표시용)
     @Volatile
     private var lastImg1SentMs = 0L
+    // 디버그 칸 표시용: captureOnce()의 마지막 사유와, '전체내비=false'를 빼고 마지막으로 막힌/성공한 사유
+    @Volatile
+    private var lastReason = ""
+    @Volatile
+    private var lastNonNavReason = ""
 
     // ---------------- 시작 / 종료 ----------------
 
@@ -232,6 +244,8 @@ object ScreenCaptureManager {
         hashM = -1
         minimapTick = 0
         lastImg1SentMs = 0L
+        lastReason = ""
+        lastNonNavReason = ""
         synchronized(immediateLock) { immediateThrottle.reset() }
         isRunning = true
         h.postDelayed(tick, 1200L)
@@ -327,6 +341,30 @@ object ScreenCaptureManager {
     /** 디버그 칸 표시용: 마지막 IMG1 전송 시각(ms). 보낸 적 없으면 0 */
     fun lastImg1SentMs(): Long = lastImg1SentMs
 
+    /**
+     * 디버그 칸 표시용: captureOnce()가 마지막으로 막혔거나 성공한 사유.
+     * 사용자가 Nevu 앱으로 돌아오면 fullNaviVisible이 false로 바뀌지만,
+     * 직전 주행 중 가장 최근 사유(lastNonNavReason)는 보존해서 함께 보여 준다.
+     */
+    fun lastCaptureStatus(): String {
+        if (!isRunning) return "꺼짐"
+        val r = lastReason
+        if (r.isEmpty()) return "대기"
+        if (r == REASON_NOT_FULL && lastNonNavReason.isNotEmpty()) return "$lastNonNavReason (지금 전체내비=false)"
+        return r
+    }
+
+    /** 디버그 칸 표시용: 접근성 서비스가 마지막으로 알려준 내비 창 크기 */
+    fun lastWinSize(): String = if (winW > 0 && winH > 0) "${winW}x${winH}" else "-"
+
+    // 사유가 바뀔 때만 디버그 칸을 갱신한다 (500ms 틱마다 호출하지 않도록)
+    private fun setCaptureReason(reason: String) {
+        val changed = lastReason != reason
+        lastReason = reason
+        if (reason != REASON_NOT_FULL) lastNonNavReason = reason
+        if (changed) notifyCaptureDebug()
+    }
+
     private fun notifyCaptureDebug() {
         try {
             BleNaviManager.notifyRawDebug()
@@ -417,27 +455,54 @@ object ScreenCaptureManager {
         try {
             captureOnce()
         } catch (t: Throwable) {
+            setCaptureReason("오류:${t.javaClass.simpleName}")
             BleNaviManager.updateDebugLog("캡처 오류: ${t.javaClass.simpleName}")
         }
     }
 
     private fun captureOnce() {
-        if (!fullNaviVisible) return
-        if ((System.currentTimeMillis() - layoutAtMs) > 2500L) return
-        if (!BleNaviManager.isNaviOnScreen()) return
-        if (!BleNaviManager.isEspConnected()) return
-        if (BleNaviManager.txBacklog() > 15) return
-        val reader = imageReader ?: return
+        if (!fullNaviVisible) {
+            setCaptureReason(REASON_NOT_FULL)
+            return
+        }
+        if ((System.currentTimeMillis() - layoutAtMs) > LAYOUT_EXPIRE_MS) {
+            setCaptureReason("레이아웃만료")
+            return
+        }
+        if (!BleNaviManager.isNaviOnScreen()) {
+            setCaptureReason("내비화면아님")
+            return
+        }
+        if (!BleNaviManager.isEspConnected()) {
+            setCaptureReason("보드미연결")
+            return
+        }
+        if (BleNaviManager.txBacklog() > 15) {
+            setCaptureReason("BLE대기초과")
+            return
+        }
+        val reader = imageReader
+        if (reader == null) {
+            setCaptureReason("이미지없음")
+            return
+        }
 
         val image = try {
             reader.acquireLatestImage()
         } catch (t: Throwable) {
             null
-        } ?: return
+        }
+        if (image == null) {
+            setCaptureReason("이미지없음")
+            return
+        }
 
         try {
             val planes = image.planes
-            if (planes.isEmpty()) return
+            if (planes.isEmpty()) {
+                setCaptureReason("이미지없음")
+                return
+            }
             val plane = planes[0]
             val buf: ByteBuffer = plane.buffer
             val rowStride = plane.rowStride
@@ -449,7 +514,7 @@ object ScreenCaptureManager {
             val pipNow = fresh && isPip
 
             // 1차 회전 아이콘 (배경 투명 처리)
-            sendIfChanged(
+            val r1 = sendIfChanged(
                 TAG_IMG1, IMG1_SIZE, IMG1_SIZE,
                 squareRect(base, IMG1_CX, IMG1_CY, IMG1_SIDE),
                 false, true, 1.0f,
@@ -476,6 +541,13 @@ object ScreenCaptureManager {
 
                 // 미니맵(IMGM)은 사용자 요청으로 전송하지 않는다 (BLE 글자 반응 속도 우선)
             }
+            setCaptureReason(
+                when (r1) {
+                    SEND_SENT -> "전송성공"
+                    SEND_SAME -> "해시동일"
+                    else -> "이미지없음"
+                }
+            )
         } finally {
             try {
                 image.close()
@@ -545,8 +617,8 @@ object ScreenCaptureManager {
         buf: ByteBuffer,
         rowStride: Int,
         pixelStride: Int
-    ) {
-        if (rectFull.width() < 8 || rectFull.height() < 8) return
+    ): Int {
+        if (rectFull.width() < 8 || rectFull.height() < 8) return SEND_NONE
 
         val sx0 = (rectFull.left.toLong() * capW / fullW).toInt().coerceIn(0, capW - 1)
         val sx1 = (rectFull.right.toLong() * capW / fullW).toInt().coerceIn(sx0 + 1, capW)
@@ -557,7 +629,7 @@ object ScreenCaptureManager {
             buf, rowStride, pixelStride,
             sx0, sy0, sx1, sy1,
             outW, outH, circular, keyBackground, contrast
-        ) ?: return
+        ) ?: return SEND_NONE
         val h = fnv1a(bytes)
 
         val stored = when (tag) {
@@ -566,7 +638,7 @@ object ScreenCaptureManager {
             TAG_IMGC -> hashC
             else -> hashM
         }
-        if (h == stored) return
+        if (h == stored) return SEND_SAME
 
         when (tag) {
             TAG_IMG1 -> hash1 = h
@@ -575,12 +647,15 @@ object ScreenCaptureManager {
             else -> hashM = h
         }
 
-        val ctx = appCtx ?: return
+        val ctx = appCtx ?: return SEND_NONE
         BleNaviManager.sendIcon(ctx, tag, bytes)
         if (tag == TAG_IMG1) {
+            val prev = lastImg1SentMs
             lastImg1SentMs = System.currentTimeMillis()
-            notifyCaptureDebug()
+            // 0 → 양수로 바뀐 순간에만 디버그 칸 갱신 (매 전송마다 갱신하지 않는다, Build #33)
+            if (prev == 0L) notifyCaptureDebug()
         }
+        return SEND_SENT
     }
 
     // ---------------- RGB332 변환 ----------------

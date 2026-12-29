@@ -283,6 +283,7 @@ class NaviAccessibilityService : AccessibilityService() {
         val rawDebug = mutableListOf<Pair<Int, String>>()
         var foundPkg: String? = null
         var winBounds = Rect()
+        var bestArea = 0
 
         val allWindows = windows
         if (allWindows != null) {
@@ -290,8 +291,16 @@ class NaviAccessibilityService : AccessibilityService() {
                 val root = win.root ?: continue
                 val pkg = root.packageName?.toString().orEmpty()
                 if (pkg.contains("tmap") || pkg.contains("nmap")) {
-                    foundPkg = pkg
-                    win.getBoundsInScreen(winBounds)
+                    // 네이버지도는 작은 오버레이 창을 같이 올려 둔다. 마지막 창으로 덮어쓰면
+                    // 전체화면 판정(fullForeground)이 false로 망가지므로 면적이 가장 큰 창을 고른다 (Build #33)
+                    val b = Rect()
+                    win.getBoundsInScreen(b)
+                    val area = b.width().coerceAtLeast(0) * b.height().coerceAtLeast(0)
+                    if (foundPkg == null || area > bestArea) {
+                        foundPkg = pkg
+                        winBounds = b
+                        bestArea = area
+                    }
                     collectTextNodes(root, rawNodes, rawDebug)
                 }
                 root.recycle()
@@ -302,8 +311,14 @@ class NaviAccessibilityService : AccessibilityService() {
             val root = rootInActiveWindow ?: return
             val pkg = root.packageName?.toString().orEmpty()
             if (pkg.contains("tmap") || pkg.contains("nmap")) {
-                foundPkg = pkg
-                root.getBoundsInScreen(winBounds)
+                val b = Rect()
+                root.getBoundsInScreen(b)
+                val area = b.width().coerceAtLeast(0) * b.height().coerceAtLeast(0)
+                if (foundPkg == null || area > bestArea) {
+                    foundPkg = pkg
+                    winBounds = b
+                    bestArea = area
+                }
                 collectTextNodes(root, rawNodes, rawDebug)
             }
             root.recycle()

@@ -144,7 +144,9 @@ object BleNaviManager {
         val fullNavi = ScreenCaptureManager.isFullNaviVisible()
         val img1At = ScreenCaptureManager.lastImg1SentMs()
         val img1 = if (img1At > 0L) fmtDebugTime(img1At) else "--:--:--"
-        "최근 안내 원문 (디버그)\n· 캡처: $capOn, 전체내비=$fullNavi, IMG1전송=$img1\n· 지하차도 옆길 판정: $up\n· 화면(접근성): $acc\n· 알림: $noti"
+        val winSize = ScreenCaptureManager.lastWinSize()
+        val capStatus = ScreenCaptureManager.lastCaptureStatus()
+        "최근 안내 원문 (디버그)\n· 캡처: $capOn | 창=$winSize | 전체내비=$fullNavi | 상태=$capStatus | IMG1=$img1\n· 지하차도 옆길 판정: $up\n· 화면(접근성): $acc\n· 알림: $noti"
     }
 
     fun notifyRawDebug() {
