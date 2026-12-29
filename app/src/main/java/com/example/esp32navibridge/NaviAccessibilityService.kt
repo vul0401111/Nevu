@@ -446,12 +446,15 @@ class NaviAccessibilityService : AccessibilityService() {
             }
         } else {
             // Fullscreen TMAP / Naver Map layout zones
+            // 네이버지도는 현재 속도가 y≈0.316~0.351, 제한속도 표지(빨간 원 숫자)가 y≈0.365~0.433에 따로 떠서
+            // 티맵 좌표(camMaxY=0.385, spdMinY=0.34)를 그대로 쓰면 제한속도를 현재 속도로 읽는다 (Build #34)
+            val isNaver = appCode == "NAVER"
             val mainTurnMaxY = (screenH * 0.165f).toInt()
             val subTurnMaxY = (screenH * 0.225f).toInt()
-            val camMinY = (screenH * 0.22f).toInt()
-            val camMaxY = (screenH * 0.385f).toInt()
-            val spdMinY = (screenH * 0.34f).toInt()
-            val spdMaxY = (screenH * 0.46f).toInt()
+            val camMinY = (screenH * if (isNaver) 0.36f else 0.22f).toInt()
+            val camMaxY = (screenH * if (isNaver) 0.50f else 0.385f).toInt()
+            val spdMinY = (screenH * if (isNaver) 0.28f else 0.34f).toInt()
+            val spdMaxY = (screenH * if (isNaver) 0.36f else 0.46f).toInt()
             val camMaxX = (screenW * 0.35f).toInt()
             // 창 실제 좌표(winBounds) 기준으로 하단 바를 읽어 내비바/상태바 높이 차이를 피한다
             val bottomStartY = winBounds.top + (winBounds.height() * 0.83f).toInt()
@@ -475,6 +478,12 @@ class NaviAccessibilityService : AccessibilityService() {
                     if (distMatch != null && !clean.contains("km/h", ignoreCase = true) && dist2.isEmpty()) {
                         dist2 = distMatch.value.replace(" ", "")
                     }
+                } else if (isNaver && y in spdMinY..spdMaxY && x <= camMaxX) {
+                    // 네이버지도 전용: 현재 속도 구간을 제한속도 구간보다 먼저 읽는다
+                    val spdVal = clean.toIntOrNull()
+                    if (spdVal != null && spdVal in 0..250 && screenSpd < 0) {
+                        screenSpd = spdVal
+                    }
                 } else if (y in camMinY..camMaxY && x <= camMaxX) {
                     if (speedLimitRegex.matches(clean) && camSpd.isEmpty() && camDist.isEmpty()) {
                         camSpd = clean
@@ -484,14 +493,15 @@ class NaviAccessibilityService : AccessibilityService() {
                         if (distMatch != null && camDist.isEmpty() && !clean.contains("km/h", ignoreCase = true)) {
                             camDist = distMatch.value.replace(" ", "")
                             camDistRect = Rect(node.left, node.top, node.right, node.bottom)
-                        } else {
+                        } else if (!isNaver) {
+                            // 네이버지도는 제한속도 표지를 현재 속도로 폴백하지 않는다
                             val spdVal = clean.toIntOrNull()
                             if (spdVal != null && spdVal in 0..250 && y >= spdMinY && screenSpd < 0) {
                                 screenSpd = spdVal
                             }
                         }
                     }
-                } else if (y in spdMinY..spdMaxY && x <= camMaxX) {
+                } else if (!isNaver && y in spdMinY..spdMaxY && x <= camMaxX) {
                     val spdVal = clean.toIntOrNull()
                     if (spdVal != null && spdVal in 0..250 && screenSpd < 0) {
                         screenSpd = spdVal
