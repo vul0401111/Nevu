@@ -49,6 +49,9 @@
 · v1.0.15: 인식이 끝나면 콘솔에 "빵 촬영 준비 중" 문구를 출력
 · v1.0.16: 36종 12차 모델(12.0.0-36class-v12) 대응 — 새 클래스 1종의 한글 표시 이름 추가
   (페스츄리 맘모스빵 · pastry_mammoth)
+· v1.0.17: /reset 직후 대기 시간만 살짝 늘림 — /tap 리셋 시퀀스가 끝난 뒤 0.4초 여유를 더 기다리고
+  (coords.json 마지막 리셋 스텝 0.2초 + 0.4초 = 0.6초), 레거시 /reset 뒤 대기도 0.2 → 0.6초.
+  /reset 직후 첫 빵 클릭이 간헐적으로 씹히던 문제 보완. 그 외 로직 변경 없음.
 
 사용법:
   python ~/bakery-pos-ai/pos_yolo.py                    # 평소 실행 (감시 + 30분마다 업데이트 확인)
@@ -81,7 +84,7 @@ try:
 except ImportError:  # 설치 전 --help 등은 동작하도록
     requests = None
 
-VERSION = "1.0.16"
+VERSION = "1.0.17"
 SCRIPT_VERSION = VERSION
 
 # ── 경로 / 설정 ────────────────────────────────────────────────
@@ -105,7 +108,8 @@ CONF = 0.45
 IOU = 0.45
 MACRO = "http://127.0.0.1:8080"
 SEND_MACRO = True
-RESET_DELAY_SEC = 0.2   # /reset 뒤 MacroDroid가 초기화를 마칠 시간
+RESET_DELAY_SEC = 0.6   # /reset 뒤 MacroDroid가 초기화를 마칠 시간 (v1.0.17: 0.2 → 0.6)
+RESET_EXTRA_TAP_WAIT_SEC = 0.4  # v1.0.17: /tap 리셋 시퀀스 마지막 클릭(별도 0.2초) 뒤에 더 기다리는 시간
 ITEM_DELAY_SEC = 0.16   # 빵 클릭 1건당 간격 (원래 동작하던 스크립트와 동일)
 
 # ── 범용 /tap + coords.json (v1.0.12) ────────────────────────────
@@ -1876,6 +1880,11 @@ def _send_tap_sequence(counts, macro, sleep_sec=ITEM_DELAY_SEC, reset_sleep_sec=
                     taps_done += 1
                     if wait_ms > 0:
                         time.sleep(wait_ms / 1000.0)
+                if target == "reset":
+                    # v1.0.17: /reset 직후 첫 빵 클릭이 씹히지 않도록 여유 대기 (마지막 리셋 스텝 wait_ms 위에 추가)
+                    if RESET_EXTRA_TAP_WAIT_SEC > 0:
+                        time.sleep(RESET_EXTRA_TAP_WAIT_SEC)
+                    continue
                 if target != "reset":
                     sent_items += 1
                     sent_detail[kname] = sent_detail.get(kname, 0) + 1
