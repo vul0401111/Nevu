@@ -140,7 +140,7 @@
   var params = new URLSearchParams(location.search);
   var BASE = (params.get("base") || (function(){ try{return localStorage.getItem("baemin.base")||"";}catch(e){return "";} })() || DEFAULT_BASE).replace(/\/+$/, "");
 
-  var QUICK = ["소금빵", "오이바게트", "초코바게트", "무화과깜빠뉴", "바스크치즈타르트", "소보로", "앙버터바게트", "에그타르트"];
+  var QUICK = ["에그타르트", "소금빵", "초코바게트", "무화과깜빠뉴", "바스크치즈타르트", "휘낭시에", "잠봉뵈르", "퀸아망", "앙버터"];
   var ACTION_LABEL = {soldout: "품절", unsoldout: "품절해제"};
   var STATUS = {
     pending:    {label: "대기",   cls: "pending"},

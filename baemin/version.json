@@ -1,6 +1,6 @@
 {
-  "version": "1.0.1",
+  "version": "1.0.2",
   "script": "baemin_soldout_watch.py",
-  "sha256": "f18dfebf3f637d45fae92092e426221856dd74d8f4426a2740dd7820e133b37a",
-  "updated_at": "2026-12-31T01:47:25+09:00"
+  "sha256": "c7713d59264fe81fe66e425ef16f5aed0a27b965b86b83564f1ae3ed1a2f85c7",
+  "updated_at": "2026-12-31T07:04:55+09:00"
 }

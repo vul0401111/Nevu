@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""배민사장님 앱 자동 품절 — 공폰(Termux) 큐 감시 스크립트 (v1.0.1)
+"""배민사장님 앱 자동 품절 — 공폰(Termux) 큐 감시 스크립트 (v1.0.2)
 
 전용 Firebase 경로(매장 채팅과 무관):
   queue  : .../stores/34e94f86e2a335cb/baeminSoldout/queue.json
@@ -21,8 +21,10 @@
      결과를 queue/<id>.status = "done" | "error" | "skipped" 로 갱신하고
      status.json에 heartbeat(시각·마지막 명령)를 기록한다. 다음 명령은 앞 명령이 끝난 뒤 순서대로 처리.
 
-자동 업데이트 (v1.0.1):
-  기동 시 1회 + 이후 10분마다 https://vul0401111.github.io/Nevu/baemin/version.json 을 확인해
+자동 업데이트 (v1.0.2):
+  기동 시 1회 + 실행 중에는 매일 아침(KST 08:00) 이후 하루에 딱 1회만
+  https://vul0401111.github.io/Nevu/baemin/version.json 을 확인해
+  (마지막으로 확인한 날짜는 ~/.baemin_auto/state.json 의 lastUpdateCheckDate 에 기록)
   현재 실행 파일의 SHA-256 과 다르면 새 baemin_soldout_watch.py 를 임시 파일에 받아
   SHA-256 일치 + py_compile 문법 검증을 통과할 때만 원본을 덮어쓰고 os.execv 로 자기 재시작한다.
   검증 실패·네트워크 오류면 기존 파일 그대로 계속 실행한다(절대 죽지 않음).
@@ -57,7 +59,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 
 FIREBASE_ROOT = ("https://albatima-default-rtdb.firebaseio.com"
                  "/stores/34e94f86e2a335cb/baeminSoldout")
@@ -66,7 +68,7 @@ DEFAULT_STATE = os.path.expanduser("~/.baemin_auto/state.json")
 
 # 스크립트 자동 업데이트 (gh-pages baemin/ 폴더 · pos_yolo.py 와 같은 방식)
 UPDATE_URL = "https://vul0401111.github.io/Nevu/baemin/version.json"
-UPDATE_CHECK_SEC = 600       # 기동 시 1회 + 이후 10분마다
+UPDATE_CHECK_HOUR_KST = 8    # 기동 시 1회 + 실행 중에는 매일 이 시각(KST) 이후 하루 1회만 확인
 UPDATE_TIMEOUT = 10.0
 MAX_SCRIPT_BYTES = 512 * 1024
 DEFAULT_SCRIPT_NAME = "baemin_soldout_watch.py"
@@ -117,6 +119,22 @@ def iso_kst(ms):
 
 def log(msg):
     print("[%s] %s" % (datetime.now(KST).strftime("%m-%d %H:%M:%S"), msg), flush=True)
+
+
+def kst_date_str(ts=None):
+    """ts(초) 를 KST 날짜 문자열 'YYYY-MM-DD' 로. ts 가 없으면 지금."""
+    return datetime.fromtimestamp(time.time() if ts is None else ts, KST).strftime("%Y-%m-%d")
+
+
+def should_daily_update(now_ts, last_date, hour=UPDATE_CHECK_HOUR_KST):
+    """실행 중 매일 1회 자동 업데이트 확인 조건.
+
+    KST 시각이 hour(기본 08:00) 이상이고, 마지막 확인 날짜(last_date)가 오늘(KST)이 아닐 때만 True.
+    """
+    dt = datetime.fromtimestamp(now_ts, KST)
+    if dt.hour < hour:
+        return False
+    return dt.strftime("%Y-%m-%d") != (last_date or "")
 
 
 def normalize_action(value):
@@ -370,7 +388,7 @@ def entry_ts(entry):
 class Watcher:
     def __init__(self, base, webhook, state_path, poll=POLL_SECONDS, dry_run=False,
                  macro_wait=MACRO_WAIT_SECONDS, update_url=UPDATE_URL,
-                 update_check_sec=UPDATE_CHECK_SEC, script_path=None):
+                 update_hour_kst=UPDATE_CHECK_HOUR_KST, script_path=None):
         self.base = base.rstrip("/")
         self.webhook = webhook.rstrip("/")
         self.state_path = state_path
@@ -378,10 +396,11 @@ class Watcher:
         self.dry_run = dry_run
         self.macro_wait = max(0.0, float(macro_wait))
         self.update_url = (update_url or "").strip()
-        self.update_check_sec = max(0.5, float(update_check_sec))
+        self.update_hour_kst = int(update_hour_kst)
         self.script_path = script_path or os.path.abspath(__file__)
         self.device = socket.gethostname() or "termux"
         self.processed = {}
+        self.last_update_check_date = None   # 'YYYY-MM-DD' (KST) — 마지막으로 자동 업데이트를 확인한 날
         self.last_command = None
         self.last_error = None
         self.last_prune = 0
@@ -395,11 +414,15 @@ class Watcher:
                 d = json.load(f)
             p = d.get("processed") if isinstance(d, dict) else None
             self.processed = p if isinstance(p, dict) else {}
+            ld = d.get("lastUpdateCheckDate") if isinstance(d, dict) else None
+            self.last_update_check_date = ld if isinstance(ld, str) and ld.strip() else None
         except FileNotFoundError:
             self.processed = {}
+            self.last_update_check_date = None
         except Exception as e:
             log("⚠️ 상태 파일 읽기 실패(새로 시작): %s" % e)
             self.processed = {}
+            self.last_update_check_date = None
 
     def save_state(self):
         try:
@@ -413,13 +436,19 @@ class Watcher:
             self.processed = dict(items)
             tmp = self.state_path + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
-                json.dump({"updatedAt": now_ms(), "processed": self.processed}, f, ensure_ascii=False)
+                json.dump({"updatedAt": now_ms(), "processed": self.processed,
+                           "lastUpdateCheckDate": self.last_update_check_date}, f, ensure_ascii=False)
             os.replace(tmp, self.state_path)
         except Exception as e:
             log("⚠️ 상태 파일 저장 실패: %s" % e)
 
     def mark_processed(self, key, status, note=""):
         self.processed[key] = {"status": status, "at": now_ms(), "note": (note or "")[:120]}
+        self.save_state()
+
+    def mark_update_checked(self, now_ts=None):
+        """오늘(KST) 날짜를 마지막 업데이트 확인 날짜로 기록해 하루 1회 이상 확인하지 않게 한다."""
+        self.last_update_check_date = kst_date_str(now_ts)
         self.save_state()
 
     def acquire_lock(self):
@@ -472,6 +501,7 @@ class Watcher:
             "dryRun": bool(self.dry_run),
             "lastCommand": self.last_command,
             "lastError": self.last_error,
+            "lastUpdateCheckDate": self.last_update_check_date,
         }
         if queue is not None:
             st["queueCount"] = len(queue)
@@ -669,6 +699,11 @@ class Watcher:
     def stop(self, *_a):
         self._stop = True
 
+    def should_check_update(self, now_ts=None):
+        """실행 중 매일 아침 1회 확인 조건(오늘 날짜로 아직 확인 안 했고 KST 시각이 update_hour_kst 이상)."""
+        return should_daily_update(time.time() if now_ts is None else now_ts,
+                                   self.last_update_check_date, self.update_hour_kst)
+
     def maybe_self_update(self):
         """원격 version.json 확인 → 새 스크립트면 교체. True 면 호출자가 restart_self(). 절대 예외를 밖으로 던지지 않음."""
         if not self.update_url:
@@ -686,20 +721,22 @@ class Watcher:
             return 2
         log("🍞 배민 품절 감시 시작 v%s · %s" % (VERSION, self.base))
         log("   웹훅 %s · %d초 간격%s" % (self.webhook, int(self.poll), " · dry-run" if self.dry_run else ""))
-        # 기동 시 업데이트 확인 1회 (새 스크립트로 교체되면 자기 재시작)
-        if self.maybe_self_update():
-            restart_self()
+        # 기동 시 업데이트 확인 1회 (오늘 날짜로 기록 · 새 스크립트로 교체되면 자기 재시작)
+        if self.update_url:
+            self.mark_update_checked()
+            if self.maybe_self_update():
+                restart_self()
         try:
             n = self.startup_filter()
             log("기동 정리: 기존 항목 스킵/정리 %d건 (끝난 항목은 다시 실행하지 않음)" % n)
         except Exception as e:
             log("⚠️ 기동 정리 실패(계속 진행): %s" % e)
 
-        last_update_check = time.time()
         while not self._stop:
             try:
-                if self.update_url and time.time() - last_update_check >= self.update_check_sec:
-                    last_update_check = time.time()
+                # 실행 중에는 매일 아침(KST 08:00) 이후 하루에 딱 1회만 확인
+                if self.update_url and self.should_check_update():
+                    self.mark_update_checked()
                     if self.maybe_self_update():
                         restart_self()
                 self.tick()
@@ -738,7 +775,7 @@ def cmd_check(base, update_url=None):
             r_sha = str(vers.get("sha256") or vers.get("script_sha256") or "").strip().lower()
             local_sha = sha256_file(os.path.abspath(__file__))
             same = bool(r_sha) and r_sha == local_sha.lower()
-            log("  원격 version.json → v%s %s" % (r_ver, "(최신)" if same else "(업데이트 있음 — 다음 기동/10분 안에 자동 적용)"))
+            log("  원격 version.json → v%s %s" % (r_ver, "(최신)" if same else "(업데이트 있음 — 다음 기동 또는 매일 아침 08:00 확인 때 자동 적용)"))
     log("Firebase 확인: %s" % base)
     try:
         code, raw = http_request("GET", base + "/queue.json")
@@ -800,7 +837,7 @@ def main(argv=None):
     ap.add_argument("--action", default=ACTION_SOLDOUT, choices=list(ACTIONS), help="--test-webhook 용 action")
     ap.add_argument("--version", action="store_true", help="버전 출력")
     ap.add_argument("--update-now", action="store_true",
-                    help="스크립트 자동 업데이트를 지금 확인·적용하고 종료 (실행 중이면 다음 기동/10분 안에 자동 적용)")
+                    help="스크립트 자동 업데이트를 지금 확인·적용하고 종료 (실행 중이면 다음 기동 또는 매일 아침 08:00 확인 때 자동 적용)")
     ap.add_argument("--no-update", action="store_true", help="자동 업데이트 확인을 끄고 실행")
     args = ap.parse_args(argv)
 
