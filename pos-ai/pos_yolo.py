@@ -54,6 +54,8 @@
   /reset 직후 첫 빵 클릭이 간헐적으로 씹히던 문제 보완. 그 외 로직 변경 없음.
 · v1.0.18: /reset 직후 대기 시간 조정 — 0.6초 → 0.3초 (/tap 리셋 시퀀스 마지막 스텝 0.2초 +
   추가 대기 0.1초, 레거시 /reset 뒤 대기도 0.3초). 그 외 로직 변경 없음.
+· v1.0.19: 38종 13차 모델(13.0.0-38class-v13) 대응 — 새 클래스 2종의 한글 표시 이름 추가
+  (초코 크로아상 · choco_croissant, 우유탕종식빵 · milk_tangzhong_bread)
 
 사용법:
   python ~/bakery-pos-ai/pos_yolo.py                    # 평소 실행 (감시 + 30분마다 업데이트 확인)
@@ -86,7 +88,7 @@ try:
 except ImportError:  # 설치 전 --help 등은 동작하도록
     requests = None
 
-VERSION = "1.0.18"
+VERSION = "1.0.19"
 SCRIPT_VERSION = VERSION
 
 # ── 경로 / 설정 ────────────────────────────────────────────────
@@ -173,6 +175,8 @@ DISPLAY_NAMES = {
     "mont_blanc": "몽블랑",
     "maple_cream_cheese": "메이플 크림치즈빵",
     "pastry_mammoth": "페스츄리 맘모스빵",
+    "choco_croissant": "초코 크로아상",
+    "milk_tangzhong_bread": "우유탕종식빵",
 }
 
 UPDATE_URL = "https://vul0401111.github.io/Nevu/pos-ai/version.json"
