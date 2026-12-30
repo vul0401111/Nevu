@@ -40,6 +40,16 @@ class MainActivity : ComponentActivity() {
     // Wi-Fi 정보는 이 기기의 앱 전용 저장소(private)에만 보관한다
     private val otaPrefs by lazy { getSharedPreferences("ota_wifi", Context.MODE_PRIVATE) }
 
+    // ---- 화면 캡처 자동 복구 상태 (Build #35) ----
+    // promptInFlight   : 화면 공유 확인창을 띄워 결과를 기다리는 중
+    // promptWasAuto    : 지금 뜬 확인창이 자동 요청인지
+    // suppressAutoPrompt: 사용자가 확인창을 취소하면 이 화면 세션에서는 자동 요청을 다시 하지 않는다(무한 팝업 방지)
+    // captureStarting  : 허용 직후 서비스가 캡처를 켜는 중 (onResume 에서 재요청하지 않도록)
+    private var promptInFlight = false
+    private var promptWasAuto = false
+    private var suppressAutoPrompt = false
+    private var captureStarting = false
+
     private val uiHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val nowPlayingTick = object : Runnable {
         override fun run() {
@@ -53,6 +63,7 @@ class MainActivity : ComponentActivity() {
 
     private val captureStateListener: (Boolean) -> Unit = { running ->
         runOnUiThread {
+            if (running) captureStarting = false
             if (::captureBtn.isInitialized) {
                 updateCaptureButton()
             }
@@ -69,7 +80,14 @@ class MainActivity : ComponentActivity() {
     private val projectionLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             val data = result.data
+            val wasAuto = promptWasAuto
+            promptInFlight = false
+            promptWasAuto = false
             if (result.resultCode == RESULT_OK && data != null) {
+                // 사용자가 화면 공유를 허용하면 '캡처를 원함'으로 영구 저장한다 (Build #35)
+                ScreenCaptureManager.setCaptureWanted(this, true)
+                suppressAutoPrompt = false
+                captureStarting = true
                 val intent = Intent(this, NaviForegroundService::class.java).apply {
                     action = NaviForegroundService.ACTION_START_CAPTURE
                     putExtra(NaviForegroundService.EXTRA_RESULT_CODE, result.resultCode)
@@ -78,7 +96,13 @@ class MainActivity : ComponentActivity() {
                 ContextCompat.startForegroundService(this, intent)
                 statusView.text = "상태: 화면 캡처를 켜는 중..."
             } else {
-                statusView.text = "상태: 화면 공유를 취소했습니다 · 화살표/글자 모드로 동작"
+                // 취소(거부)하면 이 화면 세션에서는 자동 요청을 멈춘다 (무한 팝업 루프 방지)
+                if (wasAuto) suppressAutoPrompt = true
+                statusView.text = if (wasAuto) {
+                    "상태: 화면 공유를 취소했습니다 · 4번 버튼으로 다시 켤 수 있어요"
+                } else {
+                    "상태: 화면 공유를 취소했습니다 · 화살표/글자 모드로 동작"
+                }
             }
             updateCaptureButton()
         }
@@ -133,6 +157,9 @@ class MainActivity : ComponentActivity() {
             text = "4. 화면 캡처 켜기 (화살표·카메라·미니맵)"
             setOnClickListener {
                 if (ScreenCaptureManager.isRunning) {
+                    // 사용자가 4번 버튼으로 '직접' 끌 때만 capture_wanted = false 로 저장한다
+                    ScreenCaptureManager.setCaptureWanted(this@MainActivity, false)
+                    captureStarting = false
                     startService(
                         Intent(this@MainActivity, NaviForegroundService::class.java).apply {
                             action = NaviForegroundService.ACTION_STOP_CAPTURE
@@ -141,16 +168,10 @@ class MainActivity : ComponentActivity() {
                     statusView.text = "상태: 화면 캡처를 껐습니다 · 화살표/글자 모드"
                     updateCaptureButton()
                 } else {
-                    val mpm = getSystemService(MediaProjectionManager::class.java)
-                    if (mpm == null) {
-                        statusView.text = "상태: 이 폰은 화면 캡처를 지원하지 않습니다"
-                    } else {
-                        try {
-                            projectionLauncher.launch(mpm.createScreenCaptureIntent())
-                        } catch (t: Throwable) {
-                            statusView.text = "상태: 화면 공유 창을 열 수 없습니다"
-                        }
-                    }
+                    // 직접 눌렀을 때는 자동 요청 억제를 풀고 확인창을 띄운다
+                    suppressAutoPrompt = false
+                    captureStarting = false
+                    launchCapturePrompt(auto = false)
                 }
             }
         }
@@ -437,11 +458,34 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun launchCapturePrompt(auto: Boolean) {
+        val mpm = getSystemService(MediaProjectionManager::class.java)
+        if (mpm == null) {
+            statusView.text = "상태: 이 폰은 화면 캡처를 지원하지 않습니다"
+            return
+        }
+        promptInFlight = true
+        promptWasAuto = auto
+        try {
+            projectionLauncher.launch(mpm.createScreenCaptureIntent())
+        } catch (t: Throwable) {
+            promptInFlight = false
+            promptWasAuto = false
+            statusView.text = "상태: 화면 공유 창을 열 수 없습니다"
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         updateCaptureButton()
         updateNotificationAccessUi()
         if (::rawDebugView.isInitialized) rawDebugView.text = BleNaviManager.rawDebugText()
+        // 화면 캡처 자동 복구 (Build #35): 캡처를 원했는데 꺼져 있으면 시스템 확인창을 한 번 띄운다
+        if (!ScreenCaptureManager.isRunning && !promptInFlight && !captureStarting && !suppressAutoPrompt
+            && ScreenCaptureManager.isCaptureWanted(this)
+        ) {
+            launchCapturePrompt(auto = true)
+        }
         // 알림 접근 권한이 있으면 멜론 재생 상태 감시를 시작한다
         if (isNotificationAccessEnabled()) {
             NowPlayingManager.start(
@@ -483,6 +527,8 @@ class MainActivity : ComponentActivity() {
     private fun updateCaptureButton() {
         captureBtn.text = if (ScreenCaptureManager.isRunning) {
             "4. 화면 캡처 끄기 (지금 켜짐)"
+        } else if (ScreenCaptureManager.isCaptureWanted(this)) {
+            "4. 화면 캡처 켜기 (꺼짐 · 다시 켜면 자동 복구)"
         } else {
             "4. 화면 캡처 켜기 (화살표·카메라·미니맵)"
         }

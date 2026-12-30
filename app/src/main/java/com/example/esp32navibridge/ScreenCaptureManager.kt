@@ -31,6 +31,22 @@ object ScreenCaptureManager {
     private const val TAG_IMGC = "IMGC"
     private const val TAG_IMGM = "IMGM"
 
+    // ---- 화면 캡처 의도(capture_wanted) 영구 저장 (Build #35) ----
+    // 사용자가 화면 공유를 한 번 허용하면 켜짐으로 저장하고,
+    // 4번 버튼으로 직접 끌 때만 꺼짐으로 바꾼다.
+    // 시스템이 캡처를 끊어도(화면 꺼짐 등) 이 값은 지우지 않아 앱을 다시 열면 자동으로 복구한다.
+    private const val PREFS_NAME = "navi_prefs"
+    private const val KEY_CAPTURE_WANTED = "capture_wanted"
+
+    fun isCaptureWanted(context: Context): Boolean =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_CAPTURE_WANTED, false)
+
+    fun setCaptureWanted(context: Context, wanted: Boolean) {
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_CAPTURE_WANTED, wanted).apply()
+    }
+
     // 캡처 해상도 배율 (화면의 절반 크기로 받아 메모리/발열을 줄인다)
     private const val CAPTURE_SCALE = 0.5f
 
@@ -90,6 +106,10 @@ object ScreenCaptureManager {
     @Volatile
     var isRunning: Boolean = false
         private set
+
+    // 시스템(MediaProjection.Callback.onStop)이 캡처를 끊었는지 (디버그 표시용)
+    @Volatile
+    private var stoppedBySystem: Boolean = false
 
     private val stateListeners = mutableListOf<(Boolean) -> Unit>()
 
@@ -194,7 +214,9 @@ object ScreenCaptureManager {
 
         val cb = object : MediaProjection.Callback() {
             override fun onStop() {
-                // 사용자가 화면 공유를 끄면 글자·화살표 모드로 돌아간다
+                // 시스템이 화면 공유를 끊으면(화면 꺼짐·시스템 종료 등) 세션만 정리하고
+                // capture_wanted 는 절대 지우지 않는다 (Build #35 — 앱을 다시 열면 자동 복구)
+                stoppedBySystem = true
                 stop(true)
             }
         }
@@ -246,6 +268,7 @@ object ScreenCaptureManager {
         lastImg1SentMs = 0L
         lastReason = ""
         lastNonNavReason = ""
+        stoppedBySystem = false
         synchronized(immediateLock) { immediateThrottle.reset() }
         isRunning = true
         h.postDelayed(tick, 1200L)
@@ -347,7 +370,14 @@ object ScreenCaptureManager {
      * 직전 주행 중 가장 최근 사유(lastNonNavReason)는 보존해서 함께 보여 준다.
      */
     fun lastCaptureStatus(): String {
-        if (!isRunning) return "꺼짐"
+        if (!isRunning) {
+            val wanted = appCtx?.let { isCaptureWanted(it) } ?: false
+            return when {
+                stoppedBySystem && wanted -> "꺼짐(시스템 중지·자동복구 대기)"
+                wanted -> "꺼짐(자동복구 대기)"
+                else -> "꺼짐"
+            }
+        }
         val r = lastReason
         if (r.isEmpty()) return "대기"
         if (r == REASON_NOT_FULL && lastNonNavReason.isNotEmpty()) return "$lastNonNavReason (지금 전체내비=false)"

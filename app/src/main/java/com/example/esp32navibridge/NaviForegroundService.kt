@@ -3,6 +3,7 @@ package com.example.esp32navibridge
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -17,6 +18,9 @@ class NaviForegroundService : Service() {
     companion object {
         private const val CHANNEL_ID = "esp32_navi_hud_channel"
         private const val NOTIF_ID = 1001
+        // Build #35: 서비스가 START_STICKY 로 재시작됐는데 화면 공유가 꺼져 있을 때 복구 알림
+        private const val CHANNEL_RECOVERY_ID = "esp32_navi_capture_recovery"
+        private const val NOTIF_ID_RECOVERY = 1002
 
         const val ACTION_START_CAPTURE = "com.example.esp32navibridge.START_CAPTURE"
         const val ACTION_STOP_CAPTURE = "com.example.esp32navibridge.STOP_CAPTURE"
@@ -26,8 +30,11 @@ class NaviForegroundService : Service() {
 
     private var pendingCapture = false
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val captureStateListener: (Boolean) -> Unit = { _ ->
-        mainHandler.post { refreshForeground() }
+    private val captureStateListener: (Boolean) -> Unit = { running ->
+        mainHandler.post {
+            if (running) cancelRecoveryNotification()
+            refreshForeground()
+        }
     }
 
     override fun onCreate() {
@@ -58,8 +65,46 @@ class NaviForegroundService : Service() {
                 refreshForeground()
             }
         }
+        // START_STICKY 재시작(intent == null)이고 화면 캡처를 원했는데 꺼져 있으면
+        // 한 번의 탭으로 복구할 수 있게 알림을 띄운다 (Build #35)
+        if (intent == null) maybeNotifyCaptureRecovery()
         BleNaviManager.ensureConnected(applicationContext)
         return START_STICKY
+    }
+
+    private fun maybeNotifyCaptureRecovery() {
+        if (pendingCapture || ScreenCaptureManager.isRunning) return
+        if (!ScreenCaptureManager.isCaptureWanted(applicationContext)) return
+        try {
+            val openIntent = Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            }
+            val pending = PendingIntent.getActivity(
+                this,
+                1002,
+                openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val notification = NotificationCompat.Builder(this, CHANNEL_RECOVERY_ID)
+                .setContentTitle("화면 공유가 꺼졌어요")
+                .setContentText("눌러서 다시 켜기")
+                .setSmallIcon(android.R.drawable.ic_menu_compass)
+                .setContentIntent(pending)
+                .setAutoCancel(true)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .build()
+            val manager = getSystemService(NotificationManager::class.java)
+            manager.notify(NOTIF_ID_RECOVERY, notification)
+        } catch (t: Throwable) {
+            BleNaviManager.updateDebugLog("복구 알림 실패: ${t.javaClass.simpleName}")
+        }
+    }
+
+    private fun cancelRecoveryNotification() {
+        try {
+            getSystemService(NotificationManager::class.java)?.cancel(NOTIF_ID_RECOVERY)
+        } catch (t: Throwable) {
+        }
     }
 
     private fun handleStartCapture(intent: Intent) {
@@ -130,6 +175,13 @@ class NaviForegroundService : Service() {
                 NotificationManager.IMPORTANCE_LOW
             )
             manager.createNotificationChannel(channel)
+            val recovery = NotificationChannel(
+                CHANNEL_RECOVERY_ID,
+                "화면 공유 복구 알림",
+                NotificationManager.IMPORTANCE_HIGH
+            )
+            recovery.description = "화면 공유가 꺼졌을 때 눌러서 다시 켜는 알림"
+            manager.createNotificationChannel(recovery)
         }
     }
 }
