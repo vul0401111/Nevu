@@ -1476,6 +1476,171 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
 }
 .chat-lightbox-status:empty { display: none; }
 .chat-lightbox-status.err { background: rgba(220, 38, 38, .85); }
+
+/* ===== 배민 품절 탭 (매장 채팅과 분리된 전용 리모컨) ===== */
+#baeminView { display: none; flex-direction: column; gap: 14px; min-width: 0; }
+.bm-conn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+  max-width: 56%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: var(--fill);
+  color: var(--quiet);
+}
+.bm-conn .bm-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
+.bm-conn.on { color: var(--green); background: var(--green-bg); }
+.bm-conn.on .bm-dot { box-shadow: 0 0 0 3px rgb(22 163 74 / .18); }
+.bm-conn.off { color: var(--quiet); background: var(--fill); }
+.bm-hint { margin: 0 0 4px; font-size: 12.5px; line-height: 1.5; color: var(--quiet); font-weight: 500; }
+.bm-hint b { color: var(--text); font-weight: 700; }
+.bm-ver { margin-top: 4px; font-size: 11.5px; font-weight: 600; color: var(--faint); }
+.bm-label { display: block; font-size: 12.5px; font-weight: 700; color: var(--quiet); margin: 14px 0 6px; }
+.bm-input {
+  appearance: none;
+  width: 100%;
+  height: 50px;
+  padding: 0 14px;
+  border: 1.5px solid rgb(128 128 128 / .32);
+  border-radius: 14px;
+  background: var(--fill);
+  color: var(--text);
+  font-size: 18px;
+  font-weight: 700;
+  font-family: inherit;
+  outline: none;
+}
+.bm-input:focus { border-color: var(--key); background: var(--card); }
+.bm-input::placeholder { color: var(--faint); font-weight: 600; }
+.bm-input.shake { animation: bmShake .28s; }
+@keyframes bmShake { 25% { transform: translateX(-5px); } 50% { transform: translateX(5px); } 75% { transform: translateX(-3px); } }
+.bm-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+.bm-big {
+  appearance: none;
+  border: none;
+  border-radius: 16px;
+  height: 64px;
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -.01em;
+  color: #FFFFFF;
+  font-family: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.bm-big.sold { background: #E0352B; box-shadow: 0 4px 0 #C42A21; }
+.bm-big.unsold { background: #1F6FEB; box-shadow: 0 4px 0 #1759C4; }
+.bm-big.sold:active { box-shadow: 0 1px 0 #C42A21; transform: translateY(3px); }
+.bm-big.unsold:active { box-shadow: 0 1px 0 #1759C4; transform: translateY(3px); }
+.bm-big:disabled { opacity: .55; cursor: default; }
+.bm-confirm {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgb(245 158 11 / .14);
+  color: #92400E;
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.45;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.bm-confirm[hidden] { display: none !important; }
+@media (prefers-color-scheme: dark) { .bm-confirm { color: #FCD34D; } }
+.bm-confirm-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+.bm-confirm-btns .sub-btn { height: 34px; padding: 0 12px; font-size: 12.5px; }
+.bm-confirm-btns .bm-go { background: var(--key); color: var(--on-key); }
+.bm-quick { display: flex; flex-direction: column; gap: 8px; }
+.bm-q-row { display: flex; align-items: center; gap: 6px; }
+.bm-q-name {
+  appearance: none;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 44px;
+  padding: 0 12px;
+  border: 1px solid rgb(128 128 128 / .22);
+  border-radius: 12px;
+  background: var(--fill);
+  color: var(--text);
+  font-size: 14.5px;
+  font-weight: 700;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bm-q-name:active { transform: scale(.98); }
+.bm-q-act {
+  appearance: none;
+  flex: 0 0 auto;
+  height: 44px;
+  padding: 0 10px;
+  border-radius: 12px;
+  font-size: 13px;
+  font-weight: 800;
+  font-family: inherit;
+  cursor: pointer;
+  background: var(--card);
+  border: 1.5px solid;
+  touch-action: manipulation;
+}
+.bm-q-act.sold { color: var(--red); border-color: rgb(220 38 38 / .45); }
+.bm-q-act.unsold { color: #1F6FEB; border-color: rgb(31 111 235 / .45); }
+.bm-q-act:active { transform: scale(.96); }
+.bm-q-act:disabled { opacity: .45; }
+.bm-recent { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.bm-item { display: flex; align-items: center; gap: 8px; padding: 10px 11px; border-radius: 12px; background: var(--fill); }
+.bm-item .bm-what { flex: 1 1 auto; min-width: 0; }
+.bm-item .bm-q { display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 14.5px; font-weight: 800; }
+.bm-item .bm-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bm-act-tag { flex: 0 0 auto; font-size: 11px; font-weight: 800; padding: 2px 6px; border-radius: 6px; }
+.bm-act-tag.sold { color: var(--red); background: var(--red-bg); }
+.bm-act-tag.unsold { color: #1F6FEB; background: rgb(59 130 246 / .14); }
+.bm-item .bm-meta { margin-top: 2px; font-size: 11.5px; font-weight: 500; color: var(--quiet); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bm-st { flex: 0 0 auto; font-size: 11.5px; font-weight: 800; padding: 5px 8px; border-radius: 999px; white-space: nowrap; }
+.bm-st.pending { color: #92400E; background: rgb(245 158 11 / .18); }
+.bm-st.processing { color: #1D4ED8; background: rgb(59 130 246 / .16); }
+.bm-st.done { color: var(--green); background: var(--green-bg); }
+.bm-st.error { color: var(--red); background: var(--red-bg); }
+.bm-st.skipped { color: var(--quiet); background: rgb(128 128 128 / .16); }
+@media (prefers-color-scheme: dark) {
+  .bm-q-act.unsold { color: #93C5FD; border-color: rgb(147 197 253 / .5); }
+  .bm-act-tag.unsold { color: #93C5FD; }
+  .bm-st.pending { color: #FCD34D; }
+  .bm-st.processing { color: #93C5FD; }
+}
+.bm-err { margin: 0 0 8px; }
+.bm-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(22px + env(safe-area-inset-bottom));
+  transform: translate(-50%, 20px);
+  max-width: calc(100vw - 32px);
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: var(--key);
+  color: var(--on-key);
+  font-size: 13px;
+  font-weight: 700;
+  text-align: center;
+  word-break: keep-all;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .18s, transform .18s;
+  z-index: 60;
+}
+.bm-toast.show { opacity: .95; transform: translate(-50%, 0); }
 </style>
 </head>
 <body>
@@ -1504,9 +1669,10 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
   </header>
 
   <div class="top-tabs">
-    <button type="button" class="top-tab active" id="tabAttend">출퇴근 · 달력</button>
+    <button type="button" class="top-tab active" id="tabAttend">달력</button>
     <button type="button" class="top-tab" id="tabChat">채팅<span class="tab-badge" id="chatTabBadge" style="display:none"></span></button>
-    <button type="button" class="top-tab" id="tabPay">정산 · 3.3%</button>
+    <button type="button" class="top-tab" id="tabBaemin">품절</button>
+    <button type="button" class="top-tab" id="tabPay">정산</button>
     <button type="button" class="top-tab" id="tabSettings">설정</button>
   </div>
 
@@ -1675,7 +1841,49 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
     </section>
   </div>
 
+  <div id="baeminView" style="display:none;flex-direction:column;gap:14px;">
+    <section class="card" id="bmControlCard">
+      <div class="card-head">
+        <h2>배민 품절</h2>
+        <span class="bm-conn off" id="bmConn" title="공폰의 감시 스크립트 상태"><span class="bm-dot"></span><span id="bmConnText">확인 중…</span></span>
+      </div>
+      <p class="bm-hint">공폰의 <b>배민사장님 앱</b>을 대신 눌러 줘요. 공폰이 <b>메뉴관리</b> 화면에 있고 켜져 있어야 동작해요.</p>
+      <div class="bm-ver" id="bmVer">공폰 스크립트 확인 전</div>
+      <label class="bm-label" for="bmMenu">메뉴명</label>
+      <input id="bmMenu" class="bm-input" type="text" maxlength="40" autocomplete="off" enterkeyhint="done" placeholder="예: 소금빵">
+      <div class="bm-actions">
+        <button id="bmSoldout" class="bm-big sold" type="button">품절</button>
+        <button id="bmUnsoldout" class="bm-big unsold" type="button">품절해제</button>
+      </div>
+      <div class="bm-confirm" id="bmConfirm" hidden>
+        <div id="bmConfirmText"></div>
+        <div class="bm-confirm-btns">
+          <button id="bmConfirmSend" class="sub-btn bm-go" type="button">그래도 보내기</button>
+          <button id="bmConfirmCancel" class="sub-btn" type="button">취소</button>
+        </div>
+      </div>
+    </section>
+    <section class="card" id="bmQuickCard">
+      <div class="card-head">
+        <h2>자주 쓰는 메뉴</h2>
+      </div>
+      <p class="bm-hint" style="margin-bottom:10px;">이름을 누르면 입력칸에 채워지고, 옆의 <b>품절</b> / <b>해제</b>는 바로 실행해요.</p>
+      <div id="bmQuick" class="bm-quick"></div>
+    </section>
+    <section class="card" id="bmRecentCard">
+      <div class="card-head">
+        <h2>최근 요청</h2>
+        <button id="bmRefresh" class="sub-btn" type="button">새로고침</button>
+      </div>
+      <p id="bmErr" class="form-msg bm-err" hidden></p>
+      <ul id="bmRecent" class="bm-recent"></ul>
+      <p id="bmEmpty" class="empty">아직 요청이 없어요.</p>
+    </section>
+  </div>
+
 </div>
+
+<div class="bm-toast" id="bmToast" role="status" aria-live="polite"></div>
 
 <div class="chat-lightbox" id="chatLightbox" role="dialog" aria-modal="true" aria-label="사진 크게 보기" aria-hidden="true">
   <div class="chat-lightbox-actions">
@@ -3743,6 +3951,7 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
     document.getElementById('tabPay').className = 'top-tab' + (activeTab === 'pay' ? ' active' : '');
     document.getElementById('tabSettings').className = 'top-tab' + (activeTab === 'settings' ? ' active' : '');
     document.getElementById('tabChat').className = 'top-tab' + (activeTab === 'chat' ? ' active' : '');
+    document.getElementById('tabBaemin').className = 'top-tab' + (activeTab === 'baemin' ? ' active' : '');
     document.getElementById('attendView').style.display = activeTab === 'attend' ? 'flex' : 'none';
     document.getElementById('chatView').style.display = activeTab === 'chat' ? 'flex' : 'none';
     document.body.classList.toggle('chat-active', activeTab === 'chat');
@@ -3754,6 +3963,15 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
     }
     document.getElementById('payView').style.display = (activeTab === 'pay') ? 'flex' : 'none';
     document.getElementById('settingsView').style.display = (activeTab === 'settings') ? 'flex' : 'none';
+    document.getElementById('baeminView').style.display = (activeTab === 'baemin') ? 'flex' : 'none';
+    if (activeTab === 'baemin') {
+      buildBaeminQuick();
+      renderBaemin();
+      startBaeminConnTicker();
+    } else {
+      stopBaeminConnTicker();
+      stopBaeminPolling();
+    }
     fillSettingsInputs();
     setupAppUpdate();
     if (activeTab === 'chat') markChatRead();
@@ -5041,6 +5259,326 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
   };
   document.getElementById('newWorkerName').addEventListener('keydown', (e) => {
     if (e.key === 'Enter') document.getElementById('addWorkerBtn').click();
+  });
+
+  /* ===== 배민 품절 탭 (v1.0.1) =====
+     매장 채팅(chatMessages)·근태/급여/잠금 데이터와 완전히 분리된 전용 Firebase 경로만 쓴다:
+       stores/34e94f86e2a335cb/baeminSoldout/{queue,status}.json
+     이 탭이 열려 있을 때만 3초 간격으로 폴링한다(다른 탭·백그라운드에서는 호출하지 않음). */
+  const BAEMIN_FB_BASE = 'https://albatima-default-rtdb.firebaseio.com/stores/34e94f86e2a335cb/baeminSoldout';
+  const BAEMIN_POLL_MS = 3000;
+  const BAEMIN_STALE_SEC = 30;
+  const BAEMIN_QUICK = ['소금빵', '오이바게트', '초코바게트', '무화과깜빠뉴', '바스크치즈타르트', '에그타르트', '휘낭시에', '잠봉뵈르'];
+  const BAEMIN_ACTION_LABEL = { soldout: '품절', unsoldout: '품절해제' };
+  const BAEMIN_STATUS = {
+    pending: { label: '대기', cls: 'pending' },
+    processing: { label: '실행 중', cls: 'processing' },
+    done: { label: '완료', cls: 'done' },
+    error: { label: '오류', cls: 'error' },
+    skipped: { label: '건너뜀', cls: 'skipped' }
+  };
+  let bmQueue = {};
+  let bmStatus = null;
+  let bmLoaded = false;
+  let bmOnline = false;
+  let bmSending = false;
+  let bmRefreshing = false;
+  let bmErr = '';
+  let bmPendingConfirm = null;
+  let bmTimer = null;
+  let bmConnTimer = null;
+  let bmToastTimer = null;
+  let bmQuickBuilt = false;
+
+  function bmEl(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined && text !== null) e.textContent = text;
+    return e;
+  }
+  function bmPad(n) { return (n < 10 ? '0' : '') + n; }
+  function bmTimeText(ms) {
+    if (!ms) return '';
+    const d = new Date(Number(ms));
+    return bmPad(d.getHours()) + ':' + bmPad(d.getMinutes()) + ':' + bmPad(d.getSeconds());
+  }
+  function bmAgoText(sec) {
+    if (!(sec > 0)) sec = 0;
+    if (sec < 5) return '방금';
+    if (sec < 60) return Math.round(sec) + '초 전';
+    if (sec < 3600) return Math.round(sec / 60) + '분 전';
+    return Math.round(sec / 3600) + '시간 전';
+  }
+  function bmToast(msg) {
+    const el = document.getElementById('bmToast');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(bmToastTimer);
+    bmToastTimer = setTimeout(() => { el.classList.remove('show'); }, 2200);
+  }
+  function bmFetchJson(url, opt) {
+    const u = url + (url.indexOf('?') >= 0 ? '&' : '?') + 't=' + Date.now();
+    return fetch(u, opt || { cache: 'no-store' }).then((res) => {
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return res.text();
+    }).then((txt) => {
+      if (!txt || !txt.trim() || txt.trim() === 'null') return null;
+      return JSON.parse(txt);
+    });
+  }
+  function renderBaeminConnection() {
+    const conn = document.getElementById('bmConn');
+    const connText = document.getElementById('bmConnText');
+    const verEl = document.getElementById('bmVer');
+    if (!conn || !connText) return;
+    const st = bmStatus;
+    const hb = st ? Number(st.heartbeat || 0) : 0;
+    let online = false;
+    let label = '확인 중…';
+    let age = 0;
+    if (st) {
+      if (!hb) {
+        label = '공폰 오프라인';
+      } else {
+        age = Math.max(0, (Date.now() - hb) / 1000);
+        if (age <= BAEMIN_STALE_SEC) { online = true; label = '공폰 연결됨'; }
+        else label = '공폰 오프라인';
+      }
+    } else if (bmLoaded) {
+      label = '공폰 오프라인';
+    }
+    bmOnline = online;
+    conn.className = 'bm-conn ' + (online ? 'on' : 'off');
+    connText.textContent = label;
+    conn.title = online
+      ? ('공폰 연결됨 · 마지막 신호 ' + (hb ? bmTimeText(hb) : bmAgoText(age)) + (st.device ? ' (' + String(st.device) + ')' : ''))
+      : '공폰의 감시 스크립트(baemin_soldout_watch.py)가 켜져 있으면 초록으로 바뀌어요';
+    if (verEl) {
+      const v = st && (st.script_version || st.version);
+      verEl.textContent = v
+        ? ('공폰 스크립트 v' + String(v) + (hb ? ' · 마지막 신호 ' + bmTimeText(hb) : ' · 신호 없음'))
+        : '공폰 스크립트 확인 전';
+    }
+  }
+  function buildBaeminQuick() {
+    if (bmQuickBuilt) return;
+    const box = document.getElementById('bmQuick');
+    if (!box) return;
+    box.textContent = '';
+    BAEMIN_QUICK.forEach((name) => {
+      const row = bmEl('div', 'bm-q-row');
+      const nameBtn = bmEl('button', 'bm-q-name', name);
+      nameBtn.type = 'button';
+      nameBtn.title = name + ' 입력';
+      nameBtn.addEventListener('click', () => {
+        const inp = document.getElementById('bmMenu');
+        inp.value = name;
+        inp.focus();
+        try { inp.setSelectionRange(name.length, name.length); } catch (err) {}
+        bmToast(name + ' 입력됨');
+      });
+      const sBtn = bmEl('button', 'bm-q-act sold', '품절');
+      sBtn.type = 'button';
+      sBtn.setAttribute('aria-label', name + ' 품절');
+      sBtn.addEventListener('click', () => { sendBaemin('soldout', name); });
+      const uBtn = bmEl('button', 'bm-q-act unsold', '해제');
+      uBtn.type = 'button';
+      uBtn.setAttribute('aria-label', name + ' 품절해제');
+      uBtn.addEventListener('click', () => { sendBaemin('unsoldout', name); });
+      row.appendChild(nameBtn);
+      row.appendChild(sBtn);
+      row.appendChild(uBtn);
+      box.appendChild(row);
+    });
+    bmQuickBuilt = true;
+  }
+  function renderBaeminRecent() {
+    const list = document.getElementById('bmRecent');
+    const emptyMsg = document.getElementById('bmEmpty');
+    const errEl = document.getElementById('bmErr');
+    if (!list || !emptyMsg) return;
+    if (errEl) {
+      if (bmErr) { errEl.hidden = false; errEl.textContent = bmErr; }
+      else { errEl.hidden = true; errEl.textContent = ''; }
+    }
+    const items = [];
+    if (bmQueue && typeof bmQueue === 'object' && !Array.isArray(bmQueue)) {
+      Object.keys(bmQueue).forEach((key) => {
+        const e = bmQueue[key];
+        if (!e || typeof e !== 'object') return;
+        items.push({ key: key, e: e });
+      });
+    }
+    items.sort((a, b) => Number(b.e.ts || 0) - Number(a.e.ts || 0));
+    const shown = items.slice(0, 12);
+    list.textContent = '';
+    emptyMsg.hidden = shown.length > 0;
+    shown.forEach((it) => {
+      const e = it.e;
+      const li = bmEl('li', 'bm-item');
+      const what = bmEl('div', 'bm-what');
+      const qRow = bmEl('div', 'bm-q');
+      const act = (e.action === 'unsoldout') ? 'unsoldout' : 'soldout';
+      qRow.appendChild(bmEl('span', 'bm-act-tag ' + (act === 'unsoldout' ? 'unsold' : 'sold'), BAEMIN_ACTION_LABEL[act] || String(e.action || '')));
+      const nameText = (typeof e.query === 'string' && e.query) ? e.query : '(메뉴명 없음)';
+      qRow.appendChild(bmEl('span', 'bm-name', nameText));
+      what.appendChild(qRow);
+      const metaText = bmTimeText(e.ts) + (e.finishedAt ? ' · 처리 ' + bmTimeText(e.finishedAt) : '') + (e.note ? ' · ' + String(e.note) : '');
+      what.appendChild(bmEl('div', 'bm-meta', metaText));
+      li.appendChild(what);
+      const stKey = String(e.status || '');
+      const stInfo = BAEMIN_STATUS[stKey] || { label: stKey || '?', cls: 'skipped' };
+      li.appendChild(bmEl('span', 'bm-st ' + stInfo.cls, stInfo.label));
+      list.appendChild(li);
+    });
+  }
+  function renderBaemin() {
+    const soldoutBtn = document.getElementById('bmSoldout');
+    const unsoldoutBtn = document.getElementById('bmUnsoldout');
+    if (!soldoutBtn || !unsoldoutBtn) return;
+    soldoutBtn.disabled = bmSending;
+    unsoldoutBtn.disabled = bmSending;
+    document.querySelectorAll('#bmQuick .bm-q-act').forEach((b) => { b.disabled = bmSending; });
+    renderBaeminConnection();
+    renderBaeminRecent();
+    const conf = document.getElementById('bmConfirm');
+    const confText = document.getElementById('bmConfirmText');
+    if (conf && confText) {
+      if (bmPendingConfirm) {
+        conf.hidden = false;
+        confText.textContent = '공폰이 오프라인 상태예요. 지금 보내면 공폰이 켜졌을 때(5분 안) 실행돼요. 「' +
+          bmPendingConfirm.query + '」 ' + (BAEMIN_ACTION_LABEL[bmPendingConfirm.action] || '') + ' 요청을 그래도 보낼까요?';
+      } else {
+        conf.hidden = true;
+        confText.textContent = '';
+      }
+    }
+  }
+  function refreshBaemin() {
+    if (bmRefreshing) return Promise.resolve();
+    bmRefreshing = true;
+    return Promise.all([
+      bmFetchJson(BAEMIN_FB_BASE + '/queue.json'),
+      bmFetchJson(BAEMIN_FB_BASE + '/status.json').catch(() => bmStatus)
+    ]).then((arr) => {
+      const q = arr[0];
+      bmQueue = (q && typeof q === 'object' && !Array.isArray(q)) ? q : {};
+      bmStatus = (arr[1] && typeof arr[1] === 'object') ? arr[1] : null;
+      bmErr = '';
+    }).catch((err) => {
+      bmErr = '불러오기 실패: ' + ((err && err.message) ? err.message : String(err)) + ' — 인터넷 연결을 확인해 주세요.';
+    }).finally(() => {
+      bmRefreshing = false;
+      bmLoaded = true;
+      renderBaemin();
+    });
+  }
+  function scheduleBaemin(delay) {
+    clearTimeout(bmTimer);
+    bmTimer = null;
+    if (activeTab !== 'baemin') return;
+    const wait = (delay === undefined ? BAEMIN_POLL_MS : delay);
+    bmTimer = setTimeout(() => {
+      bmTimer = null;
+      if (activeTab !== 'baemin') return;
+      if (document.hidden) { scheduleBaemin(BAEMIN_POLL_MS); return; }
+      refreshBaemin().finally(() => { if (activeTab === 'baemin') scheduleBaemin(BAEMIN_POLL_MS); });
+    }, wait);
+  }
+  function stopBaeminPolling() {
+    clearTimeout(bmTimer);
+    bmTimer = null;
+  }
+  function startBaeminConnTicker() {
+    if (bmConnTimer) return;
+    bmConnTimer = setInterval(() => {
+      if (activeTab === 'baemin' && !document.hidden) renderBaeminConnection();
+    }, 1000);
+  }
+  function stopBaeminConnTicker() {
+    if (bmConnTimer) { clearInterval(bmConnTimer); bmConnTimer = null; }
+  }
+  function sendBaemin(action, queryArg) {
+    const input = document.getElementById('bmMenu');
+    if (!input) return;
+    const raw = (queryArg !== undefined ? String(queryArg) : input.value);
+    const query = raw.replace(/\s+/g, ' ').trim();
+    if (!query) {
+      input.classList.remove('shake');
+      void input.offsetWidth;
+      input.classList.add('shake');
+      input.focus();
+      bmToast('메뉴명을 입력해 주세요');
+      return;
+    }
+    if (bmSending) return;
+    if (query.length > 40) { bmToast('메뉴명은 40자까지 보낼 수 있어요'); return; }
+    if (!bmOnline) {
+      bmPendingConfirm = { action: action, query: query, fromInput: queryArg === undefined };
+      renderBaemin();
+      return;
+    }
+    doSendBaemin(action, query, queryArg === undefined);
+  }
+  function doSendBaemin(action, query, fromInput) {
+    if (bmSending) return;
+    bmSending = true;
+    bmPendingConfirm = null;
+    renderBaemin();
+    const ts = Date.now();
+    const id = 'q_' + ts.toString(36) + '_' + Math.random().toString(36).slice(2, 6);
+    const body = { id: id, action: action, query: query, status: 'pending', ts: ts, source: 'alba' };
+    fetch(BAEMIN_FB_BASE + '/queue/' + encodeURIComponent(id) + '.json', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    }).then((res) => {
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      bmToast((BAEMIN_ACTION_LABEL[action] || action) + ' 요청을 보냈어요 · ' + query);
+      if (fromInput) {
+        const inp = document.getElementById('bmMenu');
+        if (inp) inp.value = '';
+      }
+      if (bmQueue && typeof bmQueue === 'object' && !Array.isArray(bmQueue)) bmQueue[id] = body;
+      return refreshBaemin();
+    }).catch((err) => {
+      bmToast('전송 실패: ' + ((err && err.message) ? err.message : String(err)));
+    }).finally(() => {
+      bmSending = false;
+      renderBaemin();
+      scheduleBaemin(BAEMIN_POLL_MS);
+    });
+  }
+  function openBaeminTab() {
+    activeTab = 'baemin';
+    bmPendingConfirm = null;
+    buildBaeminQuick();
+    render();
+    window.scrollTo(0, 0);
+    refreshBaemin().finally(() => scheduleBaemin(BAEMIN_POLL_MS));
+  }
+  document.getElementById('tabBaemin').onclick = () => { openBaeminTab(); };
+  document.getElementById('bmSoldout').onclick = () => { sendBaemin('soldout'); };
+  document.getElementById('bmUnsoldout').onclick = () => { sendBaemin('unsoldout'); };
+  document.getElementById('bmRefresh').onclick = () => { refreshBaemin().finally(() => scheduleBaemin(BAEMIN_POLL_MS)); };
+  document.getElementById('bmConfirmSend').onclick = () => {
+    if (!bmPendingConfirm) return;
+    const p = bmPendingConfirm;
+    bmPendingConfirm = null;
+    doSendBaemin(p.action, p.query, !!p.fromInput);
+  };
+  document.getElementById('bmConfirmCancel').onclick = () => {
+    bmPendingConfirm = null;
+    renderBaemin();
+  };
+  document.getElementById('bmMenu').addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter') { ev.preventDefault(); document.getElementById('bmMenu').blur(); }
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && activeTab === 'baemin') {
+      refreshBaemin().finally(() => scheduleBaemin(BAEMIN_POLL_MS));
+    }
   });
 
   initSyncControls();

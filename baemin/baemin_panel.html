@@ -1,0 +1,371 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f5f6f8">
+<title>배민 품절 리모컨 · 베이커리 더블유</title>
+<style>
+  :root{
+    --bg:#f4f5f7; --card:#ffffff; --ink:#16181d; --muted:#6b7280; --line:#e5e7eb;
+    --red:#e0352b; --red-press:#c42a21; --blue:#1f6feb; --blue-press:#1759c4;
+    --green:#16a34a; --amber:#d97706; --gray:#9ca3af;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0; padding:0; background:var(--bg); color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",Roboto,sans-serif;}
+  body{min-height:100dvh; padding-bottom:env(safe-area-inset-bottom);}
+  header{position:sticky; top:0; z-index:10; display:flex; align-items:center; justify-content:space-between; gap:10px;
+    padding:14px 16px 12px; background:rgba(244,245,247,.94); backdrop-filter:blur(8px);
+    border-bottom:1px solid var(--line);}
+  .brand{display:flex; align-items:center; gap:10px; min-width:0;}
+  .brand .logo{font-size:24px; line-height:1;}
+  .brand h1{font-size:18px; margin:0; font-weight:800; letter-spacing:-.02em; white-space:nowrap;}
+  .brand p{margin:2px 0 0; font-size:11.5px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  .pill{display:inline-flex; align-items:center; gap:6px; padding:7px 11px; border-radius:999px; font-size:12.5px;
+    font-weight:700; border:1px solid var(--line); background:#fff; white-space:nowrap;}
+  .pill .dot{width:9px; height:9px; border-radius:50%; background:var(--gray);}
+  .pill.on{color:var(--green); border-color:#cdebd5; background:#f0fbf3;}
+  .pill.on .dot{background:var(--green); box-shadow:0 0 0 3px rgba(22,163,74,.18);}
+  .pill.off{color:#b91c1c; border-color:#f3d0cd; background:#fdf3f2;}
+  .pill.off .dot{background:#b91c1c;}
+  main{max-width:520px; margin:0 auto; padding:12px 14px 24px; display:flex; flex-direction:column; gap:12px;}
+  .card{background:var(--card); border-radius:18px; padding:16px; box-shadow:0 1px 2px rgba(16,24,40,.05), 0 4px 14px rgba(16,24,40,.04);}
+  label{display:block; font-size:12.5px; font-weight:700; color:var(--muted); margin-bottom:7px;}
+  #menu{width:100%; height:54px; padding:0 15px; border-radius:13px; border:1.5px solid #d8dbe0; background:#fafbfc;
+    font-size:19px; font-weight:700; color:var(--ink); outline:none; transition:border-color .15s, background .15s;}
+  #menu:focus{border-color:#9aa3ae; background:#fff;}
+  #menu.shake{animation:shake .28s;}
+  @keyframes shake{25%{transform:translateX(-5px)} 50%{transform:translateX(5px)} 75%{transform:translateX(-3px)}}
+  .actions{display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:12px;}
+  .big{border:0; border-radius:15px; height:74px; font-size:22px; font-weight:800; letter-spacing:-.01em; color:#fff;
+    cursor:pointer; transition:transform .06s, filter .15s; touch-action:manipulation;}
+  .big:active{transform:scale(.97);}
+  .big:disabled{opacity:.55; cursor:default;}
+  .big.sold{background:var(--red); box-shadow:0 4px 0 var(--red-press);}
+  .big.unsold{background:var(--blue); box-shadow:0 4px 0 var(--blue-press);}
+  .big.sold:active{box-shadow:0 1px 0 var(--red-press); transform:translateY(3px);}
+  .big.unsold:active{box-shadow:0 1px 0 var(--blue-press); transform:translateY(3px);}
+  h2{font-size:14px; margin:0; font-weight:800; letter-spacing:-.01em;}
+  .hint{margin:5px 0 10px; font-size:12px; color:var(--muted); line-height:1.45;}
+  .quick{display:flex; flex-direction:column; gap:8px;}
+  .q-item{display:flex; align-items:center; gap:6px;}
+  .q-name{flex:1; min-width:0; height:44px; padding:0 12px; border-radius:11px; border:1px solid var(--line); background:#fafbfc;
+    font-size:15px; font-weight:700; color:var(--ink); text-align:left; cursor:pointer; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+  .q-name:active{background:#f0f2f5;}
+  .q-act{flex:none; height:44px; padding:0 11px; border-radius:11px; font-size:13.5px; font-weight:800; cursor:pointer;
+    border:1.5px solid; background:#fff; touch-action:manipulation;}
+  .q-act.sold{color:var(--red); border-color:#f0b4af;}
+  .q-act.sold:active{background:#fdeeec;}
+  .q-act.unsold{color:var(--blue); border-color:#b6cff8;}
+  .q-act.unsold:active{background:#eef4fe;}
+  .row{display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;}
+  .ghost{border:1px solid var(--line); background:#fff; border-radius:9px; padding:6px 10px; font-size:12px; font-weight:700;
+    color:var(--muted); cursor:pointer;}
+  .recent{list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:8px;}
+  .item{display:flex; align-items:center; gap:10px; padding:10px 11px; border-radius:12px; background:#fafbfc; border:1px solid #eef0f3;}
+  .item .what{flex:1; min-width:0;}
+  .item .q{font-size:15.5px; font-weight:800; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  .item .meta{font-size:11.5px; color:var(--muted); margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  .act-tag{font-size:11.5px; font-weight:800; padding:3px 7px; border-radius:6px; margin-right:5px;}
+  .act-tag.sold{color:var(--red); background:#fdecea;}
+  .act-tag.unsold{color:var(--blue); background:#eaf1fd;}
+  .st{flex:none; font-size:12px; font-weight:800; padding:6px 9px; border-radius:999px; white-space:nowrap;}
+  .st.pending{color:#92400e; background:#fef3c7;}
+  .st.processing{color:#1d4ed8; background:#dbeafe;}
+  .st.done{color:#166534; background:#dcfce7;}
+  .st.error{color:#991b1b; background:#fee2e2;}
+  .st.skipped{color:#4b5563; background:#e5e7eb;}
+  .empty{color:var(--muted); font-size:13px; margin:6px 0 2px;}
+  footer{max-width:520px; margin:0 auto; padding:2px 18px 26px; color:var(--muted); font-size:12px; line-height:1.55;}
+  .toast{position:fixed; left:50%; bottom:calc(22px + env(safe-area-inset-bottom)); transform:translate(-50%, 20px);
+    background:#16181d; color:#fff; font-size:13.5px; font-weight:700; padding:11px 16px; border-radius:999px;
+    opacity:0; pointer-events:none; transition:opacity .18s, transform .18s; max-width:calc(100vw - 32px); text-align:center; z-index:50;}
+  .toast.show{opacity:.95; transform:translate(-50%, 0);}
+  .err-note{color:#b91c1c; font-size:12px; margin:0 0 8px;}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <span class="logo" aria-hidden="true">🥖</span>
+    <div>
+      <h1>배민 품절 리모컨</h1>
+      <p>베이커리 더블유 · 공폰 배민사장님 앱</p>
+    </div>
+  </div>
+  <div id="conn" class="pill off" title="공폰의 감시 스크립트 상태"><span class="dot"></span><span id="connText">확인 중…</span></div>
+</header>
+
+<main>
+  <section class="card" aria-label="메뉴 품절 보내기">
+    <label for="menu">메뉴명</label>
+    <input id="menu" type="text" inputmode="text" enterkeyhint="done" maxlength="40" autocomplete="off"
+           placeholder="예: 소금빵" aria-describedby="menuHint">
+    <div class="actions">
+      <button id="btnSoldout" class="big sold" type="button">품절</button>
+      <button id="btnUnsoldout" class="big unsold" type="button">품절해제</button>
+    </div>
+  </section>
+
+  <section class="card" aria-label="자주 쓰는 메뉴">
+    <h2>자주 쓰는 메뉴</h2>
+    <p class="hint">이름을 누르면 입력칸에 채워지고, 옆의 <b>품절</b> / <b>해제</b> 버튼은 바로 실행해요.</p>
+    <div id="quick" class="quick"></div>
+  </section>
+
+  <section class="card" aria-label="최근 요청">
+    <div class="row">
+      <h2>최근 요청</h2>
+      <button id="refresh" class="ghost" type="button">새로고침</button>
+    </div>
+    <p id="errNote" class="err-note" hidden></p>
+    <ul id="recent" class="recent"></ul>
+    <p id="empty" class="empty">아직 요청이 없어요.</p>
+  </section>
+</main>
+
+<footer>
+  공폰이 <b>배민사장님 → 메뉴관리</b> 화면에 있고, 화면이 켜져 있어야 동작해요.<br>
+  품절은 빨간 <b>품절</b> 버튼만, 품절해제는 파란 <b>품절해제</b> 버튼만 눌러요.
+</footer>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script>
+(function(){
+  "use strict";
+
+  var DEFAULT_BASE = "https://albatima-default-rtdb.firebaseio.com/stores/34e94f86e2a335cb/baeminSoldout";
+  var params = new URLSearchParams(location.search);
+  var BASE = (params.get("base") || (function(){ try{return localStorage.getItem("baemin.base")||"";}catch(e){return "";} })() || DEFAULT_BASE).replace(/\/+$/, "");
+
+  var QUICK = ["소금빵", "오이바게트", "초코바게트", "무화과깜빠뉴", "바스크치즈타르트", "소보로", "앙버터바게트", "에그타르트"];
+  var ACTION_LABEL = {soldout: "품절", unsoldout: "품절해제"};
+  var STATUS = {
+    pending:    {label: "대기",   cls: "pending"},
+    processing: {label: "실행 중", cls: "processing"},
+    done:       {label: "완료",   cls: "done"},
+    error:      {label: "오류",   cls: "error"},
+    skipped:    {label: "건너뜀", cls: "skipped"}
+  };
+
+  var menuInput = document.getElementById("menu");
+  var btnSoldout = document.getElementById("btnSoldout");
+  var btnUnsoldout = document.getElementById("btnUnsoldout");
+  var quickBox = document.getElementById("quick");
+  var recentList = document.getElementById("recent");
+  var emptyMsg = document.getElementById("empty");
+  var errNote = document.getElementById("errNote");
+  var connEl = document.getElementById("conn");
+  var connText = document.getElementById("connText");
+  var toastEl = document.getElementById("toast");
+  var refreshBtn = document.getElementById("refresh");
+
+  var online = false;
+  var sending = false;
+  var timer = null;
+  var toastTimer = null;
+  var lastQueue = {};
+  var lastStatus = null;
+
+  function toast(msg){
+    toastEl.textContent = msg;
+    toastEl.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function(){ toastEl.classList.remove("show"); }, 2200);
+  }
+
+  function pad(n){ return (n < 10 ? "0" : "") + n; }
+  function timeText(ms){
+    if(!ms) return "";
+    var d = new Date(Number(ms));
+    return pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
+  }
+  function agoText(sec){
+    if(sec < 0) sec = 0;
+    if(sec < 5) return "방금";
+    if(sec < 60) return Math.round(sec) + "초 전";
+    if(sec < 3600) return Math.round(sec/60) + "분 전";
+    return Math.round(sec/3600) + "시간 전";
+  }
+
+  function fetchJson(url, opt){
+    return fetch(url + (url.indexOf("?") >= 0 ? "&" : "?") + "t=" + Date.now(), opt || {}).then(function(res){
+      if(!res.ok) throw new Error("HTTP " + res.status);
+      return res.text();
+    }).then(function(txt){
+      if(!txt || !txt.trim() || txt.trim() === "null") return null;
+      return JSON.parse(txt);
+    });
+  }
+
+  function setConn(state, label){
+    online = state === "on";
+    connEl.classList.toggle("on", state === "on");
+    connEl.classList.toggle("off", state !== "on");
+    connText.textContent = label;
+  }
+
+  function renderConnection(){
+    var st = lastStatus;
+    var hb = st && Number(st.heartbeat || 0);
+    if(!hb){ setConn("off", "오프라인"); return; }
+    var age = (Date.now() - hb) / 1000;
+    if(age <= 30){
+      setConn("on", "연결됨 · " + agoText(age));
+      connEl.title = "공폰 연결됨 · 마지막 신호 " + (st.at || "") + " (" + (st.version ? "v" + st.version : "") + ")";
+    }else{
+      setConn("off", "오프라인 · " + agoText(age));
+    }
+  }
+
+  function el(tag, cls, text){
+    var e = document.createElement(tag);
+    if(cls) e.className = cls;
+    if(text !== undefined && text !== null) e.textContent = text;
+    return e;
+  }
+
+  function renderQueue(){
+    var items = [];
+    Object.keys(lastQueue || {}).forEach(function(key){
+      var e = lastQueue[key];
+      if(!e || typeof e !== "object") return;
+      items.push({key: key, e: e});
+    });
+    items.sort(function(a, b){ return Number(b.e.ts || 0) - Number(a.e.ts || 0); });
+    items = items.slice(0, 12);
+
+    recentList.textContent = "";
+    emptyMsg.hidden = items.length > 0;
+    items.forEach(function(it){
+      var e = it.e;
+      var li = el("li", "item");
+      var what = el("div", "what");
+      var q = el("div", "q");
+      var act = (e.action === "unsoldout") ? "unsoldout" : "soldout";
+      q.appendChild(el("span", "act-tag " + (act === "unsoldout" ? "unsold" : "sold"), ACTION_LABEL[act] || e.action));
+      q.appendChild(document.createTextNode(e.query || "(메뉴명 없음)"));
+      what.appendChild(q);
+      var meta = el("div", "meta", timeText(e.ts) + (e.finishedAt ? " · 처리 " + timeText(e.finishedAt) : "") +
+        (e.note ? " · " + e.note : ""));
+      what.appendChild(meta);
+      li.appendChild(what);
+      var stInfo = STATUS[e.status] || {label: e.status || "?", cls: "skipped"};
+      li.appendChild(el("span", "st " + stInfo.cls, stInfo.label));
+      recentList.appendChild(li);
+    });
+  }
+
+  function refresh(){
+    return Promise.all([
+      fetchJson(BASE + "/queue.json"),
+      fetchJson(BASE + "/status.json").catch(function(){ return lastStatus; })
+    ]).then(function(arr){
+      var q = arr[0];
+      lastQueue = (q && typeof q === "object" && !Array.isArray(q)) ? q : {};
+      lastStatus = arr[1] || null;
+      errNote.hidden = true;
+      renderConnection();
+      renderQueue();
+    }).catch(function(err){
+      errNote.hidden = false;
+      errNote.textContent = "불러오기 실패: " + err.message + " — 인터넷 연결을 확인해 주세요.";
+      renderConnection();
+    });
+  }
+
+  function schedule(){
+    clearTimeout(timer);
+    timer = setTimeout(function(){
+      refresh().finally(schedule);
+    }, 2000);
+  }
+
+  function setBusy(v){
+    btnSoldout.disabled = v;
+    btnUnsoldout.disabled = v;
+  }
+
+  function send(action, queryArg){
+    var query = (queryArg !== undefined ? queryArg : menuInput.value).replace(/\s+/g, " ").trim();
+    if(!query){
+      menuInput.classList.remove("shake");
+      void menuInput.offsetWidth;
+      menuInput.classList.add("shake");
+      menuInput.focus();
+      toast("메뉴명을 입력해 주세요");
+      return;
+    }
+    if(sending) return;
+    if(!online){
+      if(!confirm("공폰이 오프라인 상태예요.\n지금 보내면 공폰이 켜졌을 때(5분 안) 실행돼요.\n그래도 보낼까요?")) return;
+    }
+    sending = true;
+    setBusy(true);
+    var ts = Date.now();
+    var id = "q_" + ts.toString(36) + "_" + Math.random().toString(36).slice(2, 6);
+    var body = {id: id, action: action, query: query, status: "pending", ts: ts, source: "panel"};
+    fetch(BASE + "/queue/" + encodeURIComponent(id) + ".json", {
+      method: "PUT",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(body)
+    }).then(function(res){
+      if(!res.ok) throw new Error("HTTP " + res.status);
+      toast(ACTION_LABEL[action] + " 요청을 보냈어요 · " + query);
+      if(queryArg === undefined) menuInput.value = "";
+      return refresh();
+    }).catch(function(err){
+      toast("전송 실패: " + err.message);
+    }).finally(function(){
+      sending = false;
+      setBusy(false);
+      schedule();
+    });
+  }
+
+  function buildQuick(){
+    QUICK.forEach(function(name){
+      var row = el("div", "q-item");
+      var nameBtn = el("button", "q-name", name);
+      nameBtn.type = "button";
+      nameBtn.title = name + " 입력";
+      nameBtn.addEventListener("click", function(){
+        menuInput.value = name;
+        menuInput.focus();
+        menuInput.setSelectionRange(name.length, name.length);
+        toast(name + " 입력됨");
+      });
+      var sBtn = el("button", "q-act sold", "품절");
+      sBtn.type = "button";
+      sBtn.setAttribute("aria-label", name + " 품절");
+      sBtn.addEventListener("click", function(){ send("soldout", name); });
+      var uBtn = el("button", "q-act unsold", "해제");
+      uBtn.type = "button";
+      uBtn.setAttribute("aria-label", name + " 품절해제");
+      uBtn.addEventListener("click", function(){ send("unsoldout", name); });
+      row.appendChild(nameBtn);
+      row.appendChild(sBtn);
+      row.appendChild(uBtn);
+      quickBox.appendChild(row);
+    });
+  }
+
+  btnSoldout.addEventListener("click", function(){ send("soldout"); });
+  btnUnsoldout.addEventListener("click", function(){ send("unsoldout"); });
+  menuInput.addEventListener("keydown", function(ev){
+    if(ev.key === "Enter"){ ev.preventDefault(); menuInput.blur(); }
+  });
+  refreshBtn.addEventListener("click", function(){ refresh(); schedule(); });
+  document.addEventListener("visibilitychange", function(){
+    if(!document.hidden){ refresh(); schedule(); }
+  });
+
+  buildQuick();
+  refresh().finally(schedule);
+  setInterval(renderConnection, 1000);
+})();
+</script>
+</body>
+</html>
