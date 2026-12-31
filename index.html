@@ -1522,6 +1522,54 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
 .bm-input::placeholder { color: var(--faint); font-weight: 600; }
 .bm-input.shake { animation: bmShake .28s; }
 @keyframes bmShake { 25% { transform: translateX(-5px); } 50% { transform: translateX(5px); } 75% { transform: translateX(-3px); } }
+/* 메뉴명 자동완성 드롭다운 (입력칸 바로 아래, 카드 밖으로 넘쳐도 잘리지 않게 절대 위치) */
+.bm-ac-wrap { position: relative; min-width: 0; }
+.bm-ac {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 40;
+  max-height: 264px;
+  max-height: min(264px, 38dvh);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  border-radius: 14px;
+  background: var(--card);
+  border: 1px solid rgb(128 128 128 / .26);
+  box-shadow: 0 12px 28px rgb(0 0 0 / .16), 0 2px 6px rgb(0 0 0 / .08);
+}
+.bm-ac[hidden] { display: none !important; }
+@media (prefers-color-scheme: dark) {
+  .bm-ac { border-color: rgb(255 255 255 / .16); box-shadow: 0 12px 28px rgb(0 0 0 / .5), 0 2px 6px rgb(0 0 0 / .3); }
+}
+.bm-ac-item {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 46px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.bm-ac-item .bm-ac-txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bm-ac-item .bm-ac-tag { flex: 0 0 auto; font-size: 11px; font-weight: 700; color: var(--quiet); background: var(--fill); padding: 3px 7px; border-radius: 999px; }
+.bm-ac-item.on, .bm-ac-item:active { background: var(--fill); }
 .bm-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
 .bm-big {
   appearance: none;
@@ -1850,7 +1898,10 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
       <p class="bm-hint">공폰의 <b>배민사장님 앱</b>을 대신 눌러 줘요. 공폰이 <b>메뉴관리</b> 화면에 있고 켜져 있어야 동작해요.</p>
       <div class="bm-ver" id="bmVer">공폰 스크립트 확인 전</div>
       <label class="bm-label" for="bmMenu">메뉴명</label>
-      <input id="bmMenu" class="bm-input" type="text" maxlength="40" autocomplete="off" enterkeyhint="done" placeholder="예: 소금빵">
+      <div class="bm-ac-wrap" id="bmAcWrap">
+        <input id="bmMenu" class="bm-input" type="text" maxlength="40" autocomplete="off" enterkeyhint="done" placeholder="예: 소금빵" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="bmAcList" aria-label="메뉴명">
+        <div class="bm-ac" id="bmAcList" role="listbox" aria-label="메뉴 추천" hidden></div>
+      </div>
       <div class="bm-actions">
         <button id="bmSoldout" class="bm-big sold" type="button">품절</button>
         <button id="bmUnsoldout" class="bm-big unsold" type="button">품절해제</button>
@@ -3969,6 +4020,7 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
       renderBaemin();
       startBaeminConnTicker();
     } else {
+      closeBaeminAc();
       stopBaeminConnTicker();
       stopBaeminPolling();
     }
@@ -5261,7 +5313,7 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
     if (e.key === 'Enter') document.getElementById('addWorkerBtn').click();
   });
 
-  /* ===== 배민 품절 탭 (v1.0.1) =====
+  /* ===== 배민 품절 탭 (v1.0.2) =====
      매장 채팅(chatMessages)·근태/급여/잠금 데이터와 완전히 분리된 전용 Firebase 경로만 쓴다:
        stores/34e94f86e2a335cb/baeminSoldout/{queue,status}.json
      이 탭이 열려 있을 때만 3초 간격으로 폴링한다(다른 탭·백그라운드에서는 호출하지 않음). */
@@ -5269,6 +5321,16 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
   const BAEMIN_POLL_MS = 3000;
   const BAEMIN_STALE_SEC = 30;
   const BAEMIN_QUICK = ['에그타르트', '소금빵', '초코바게트', '무화과깜빠뉴', '바스크치즈타르트', '휘낭시에', '잠봉뵈르', '퀸아망', '앙버터'];
+  /* 메뉴명 자동완성 기본 목록 — 베이커리 더블유 실제 판매 메뉴(자주 쓰는 메뉴 9종 + 토스 POS/배민 확인 메뉴) */
+  const BAEMIN_MENUS = [
+    '에그타르트', '소금빵', '초코바게트', '무화과깜빠뉴', '바스크치즈타르트', '휘낭시에', '잠봉뵈르', '퀸아망', '앙버터',
+    '오이바게트', '생크림 시오빵', '잠봉뵈르 소금빵', '대파빵', '감자치아바타', '메이플크림치즈', '단팥빵',
+    '우유탕종식빵', '공주밤식빵', '통통소시지', '먹물치즈바게트', '초코 크로아상', '페스츄리맘모스',
+    '에그시오빵', '플레인스콘', '수제 쿠키 set', '쇼콜라 케이크', '과일 케이크'
+  ];
+  /* 사용자가 직접 보낸 메뉴명을 기억하는 기기 전용 저장소(다른 설정 키처럼 Firebase 동기화 대상 아님) */
+  const BAEMIN_CUSTOM_KEY = 'alba_bm_custom_menus_v1';
+  const BAEMIN_AC_MAX = 8;
   const BAEMIN_ACTION_LABEL = { soldout: '품절', unsoldout: '품절해제' };
   const BAEMIN_STATUS = {
     pending: { label: '대기', cls: 'pending' },
@@ -5289,6 +5351,10 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
   let bmConnTimer = null;
   let bmToastTimer = null;
   let bmQuickBuilt = false;
+  let bmCustomMenus = [];
+  let bmAcItems = [];
+  let bmAcIndex = -1;
+  let bmAcOpen = false;
 
   function bmEl(tag, cls, text) {
     const e = document.createElement(tag);
@@ -5308,6 +5374,176 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
     if (sec < 60) return Math.round(sec) + '초 전';
     if (sec < 3600) return Math.round(sec / 60) + '분 전';
     return Math.round(sec / 3600) + '시간 전';
+  }
+  /* ----- 메뉴명 자동완성 ----- */
+  function bmLoadCustomMenus() {
+    bmCustomMenus = [];
+    try {
+      const raw = JSON.parse(localStorage.getItem(BAEMIN_CUSTOM_KEY) || '[]');
+      if (Array.isArray(raw)) {
+        raw.forEach((x) => {
+          if (typeof x !== 'string') return;
+          const clean = x.replace(/\s+/g, ' ').trim();
+          if (clean && clean.length <= 40 && bmCustomMenus.indexOf(clean) < 0) bmCustomMenus.push(clean);
+        });
+      }
+    } catch (e) { bmCustomMenus = []; }
+    if (bmCustomMenus.length > 100) bmCustomMenus = bmCustomMenus.slice(0, 100);
+  }
+  function bmSaveCustomMenus() {
+    try { localStorage.setItem(BAEMIN_CUSTOM_KEY, JSON.stringify(bmCustomMenus.slice(0, 100))); } catch (e) {}
+  }
+  /* 대소문자·공백·괄호를 무시하고 비교한다: '소금 빵' → '소금빵', '시오빵(소금빵)' → '시오빵소금빵' */
+  function bmNorm(s) {
+    return String(s || '').toLowerCase().replace(/\s+/g, '').replace(/[()\[\]{}]/g, '');
+  }
+  /* 같은 빵을 다르게 부르는 말도 찾아준다: 시오빵 ↔ 소금빵, 크로아상 ↔ 크로와상 */
+  function bmVariants(s) {
+    const n = bmNorm(s);
+    const out = n ? [n] : [];
+    if (n.indexOf('시오') >= 0) out.push(n.split('시오').join('소금'));
+    if (n.indexOf('소금') >= 0) out.push(n.split('소금').join('시오'));
+    if (n.indexOf('크로아') >= 0) out.push(n.split('크로아').join('크로와'));
+    if (n.indexOf('크로와') >= 0) out.push(n.split('크로와').join('크로아'));
+    return out;
+  }
+  /* 일치하면 점수가 낮을수록 위: 0 이름 전체와 같음 · 1 단어와 같음 · 2 이름이 검색어로 시작 · 3 단어가 시작 · 4 중간 포함, 없으면 -1 */
+  function bmMenuScore(name, query) {
+    const qs = bmVariants(query);
+    if (!qs.length) return -1;
+    const words = String(name || '').toLowerCase().split(/\s+/).filter(Boolean);
+    const wvar = [];
+    words.forEach((w) => { bmVariants(w).forEach((v) => { if (v && wvar.indexOf(v) < 0) wvar.push(v); }); });
+    const whole = bmVariants(name);
+    let best = 9;
+    qs.forEach((q) => {
+      if (whole.indexOf(q) >= 0) best = Math.min(best, 0);
+      else if (wvar.indexOf(q) >= 0) best = Math.min(best, 1);
+      else if (whole.some((v) => v.indexOf(q) === 0)) best = Math.min(best, 2);
+      else if (wvar.some((w) => w.indexOf(q) === 0)) best = Math.min(best, 3);
+      else if (whole.some((v) => v.indexOf(q) >= 0)) best = Math.min(best, 4);
+    });
+    return best === 9 ? -1 : best;
+  }
+  function bmMenuPool() {
+    const seen = Object.create(null);
+    const out = [];
+    const add = (name, custom) => {
+      const key = bmNorm(name);
+      if (!key || seen[key]) return;
+      seen[key] = true;
+      out.push({ name: name, custom: !!custom });
+    };
+    BAEMIN_MENUS.forEach((n) => add(n, false));
+    bmCustomMenus.forEach((n) => add(n, true));
+    return out;
+  }
+  function bmSuggest(query) {
+    const q = String(query || '').trim();
+    if (!q) return [];
+    const scored = [];
+    bmMenuPool().forEach((m, idx) => {
+      const s = bmMenuScore(m.name, q);
+      if (s >= 0) scored.push({ name: m.name, custom: m.custom, s: s, idx: idx });
+    });
+    scored.sort((a, b) => (a.s - b.s) || (a.idx - b.idx));
+    return scored.slice(0, BAEMIN_AC_MAX).map((x) => ({ name: x.name, custom: x.custom }));
+  }
+  function bmRememberMenu(name) {
+    const clean = String(name || '').replace(/\s+/g, ' ').trim();
+    if (!clean || clean.length > 40) return;
+    const key = bmNorm(clean);
+    if (BAEMIN_MENUS.some((n) => bmNorm(n) === key)) return;
+    if (bmCustomMenus.some((n) => bmNorm(n) === key)) return;
+    bmCustomMenus.unshift(clean);
+    if (bmCustomMenus.length > 100) bmCustomMenus = bmCustomMenus.slice(0, 100);
+    bmSaveCustomMenus();
+  }
+  function renderBaeminAc() {
+    const list = document.getElementById('bmAcList');
+    const input = document.getElementById('bmMenu');
+    if (!list || !input) return;
+    list.textContent = '';
+    if (!bmAcOpen || !bmAcItems.length) {
+      list.hidden = true;
+      input.setAttribute('aria-expanded', 'false');
+      input.removeAttribute('aria-activedescendant');
+      return;
+    }
+    bmAcItems.forEach((it, i) => {
+      const btn = bmEl('button', 'bm-ac-item' + (i === bmAcIndex ? ' on' : ''));
+      btn.type = 'button';
+      btn.id = 'bmAcItem' + i;
+      btn.setAttribute('role', 'option');
+      btn.setAttribute('aria-selected', i === bmAcIndex ? 'true' : 'false');
+      btn.setAttribute('data-name', it.name);
+      btn.appendChild(bmEl('span', 'bm-ac-txt', it.name));
+      if (it.custom) btn.appendChild(bmEl('span', 'bm-ac-tag', '내 메뉴'));
+      list.appendChild(btn);
+    });
+    list.hidden = false;
+    input.setAttribute('aria-expanded', 'true');
+    if (bmAcIndex >= 0 && bmAcItems[bmAcIndex]) input.setAttribute('aria-activedescendant', 'bmAcItem' + bmAcIndex);
+    else input.removeAttribute('aria-activedescendant');
+  }
+  function updateBaeminAc() {
+    const input = document.getElementById('bmMenu');
+    if (!input) return;
+    bmAcItems = bmSuggest(input.value);
+    bmAcIndex = -1;
+    bmAcOpen = bmAcItems.length > 0;
+    renderBaeminAc();
+  }
+  function closeBaeminAc() {
+    if (!bmAcOpen && !bmAcItems.length) return;
+    bmAcOpen = false;
+    bmAcIndex = -1;
+    bmAcItems = [];
+    renderBaeminAc();
+  }
+  function pickBaeminAc(name) {
+    const input = document.getElementById('bmMenu');
+    if (!input) return;
+    input.value = name;
+    closeBaeminAc();
+    try { input.blur(); } catch (e) {}
+  }
+  function initBaeminAutocomplete() {
+    const input = document.getElementById('bmMenu');
+    const list = document.getElementById('bmAcList');
+    if (!input || !list) return;
+    bmLoadCustomMenus();
+    input.addEventListener('input', () => { updateBaeminAc(); });
+    input.addEventListener('focus', () => { if (input.value.trim()) updateBaeminAc(); });
+    input.addEventListener('blur', () => {
+      setTimeout(() => { if (document.activeElement !== input) closeBaeminAc(); }, 120);
+    });
+    /* 목록을 누를 때 입력칸 포커스가 먼저 빠지지 않게 해서 탭 한 번에 골라지게 한다 */
+    list.addEventListener('mousedown', (ev) => { ev.preventDefault(); });
+    list.addEventListener('click', (ev) => {
+      const btn = ev.target && ev.target.closest ? ev.target.closest('.bm-ac-item') : null;
+      if (!btn) return;
+      const name = btn.getAttribute('data-name') || '';
+      if (name) pickBaeminAc(name);
+    });
+    input.addEventListener('keydown', (ev) => {
+      if (!bmAcOpen || !bmAcItems.length) {
+        if (ev.key === 'Escape') closeBaeminAc();
+        return;
+      }
+      if (ev.key === 'ArrowDown') {
+        ev.preventDefault();
+        bmAcIndex = (bmAcIndex + 1) % bmAcItems.length;
+        renderBaeminAc();
+      } else if (ev.key === 'ArrowUp') {
+        ev.preventDefault();
+        bmAcIndex = (bmAcIndex - 1 + bmAcItems.length) % bmAcItems.length;
+        renderBaeminAc();
+      } else if (ev.key === 'Escape') {
+        ev.preventDefault();
+        closeBaeminAc();
+      }
+    });
   }
   function bmToast(msg) {
     const el = document.getElementById('bmToast');
@@ -5535,10 +5771,12 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
       body: JSON.stringify(body)
     }).then((res) => {
       if (!res.ok) throw new Error('HTTP ' + res.status);
+      bmRememberMenu(query);
       bmToast((BAEMIN_ACTION_LABEL[action] || action) + ' 요청을 보냈어요 · ' + query);
       if (fromInput) {
         const inp = document.getElementById('bmMenu');
         if (inp) inp.value = '';
+        closeBaeminAc();
       }
       if (bmQueue && typeof bmQueue === 'object' && !Array.isArray(bmQueue)) bmQueue[id] = body;
       return refreshBaemin();
@@ -5553,6 +5791,7 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
   function openBaeminTab() {
     activeTab = 'baemin';
     bmPendingConfirm = null;
+    closeBaeminAc();
     buildBaeminQuick();
     render();
     window.scrollTo(0, 0);
@@ -5572,8 +5811,14 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
     bmPendingConfirm = null;
     renderBaemin();
   };
+  initBaeminAutocomplete();
   document.getElementById('bmMenu').addEventListener('keydown', (ev) => {
-    if (ev.key === 'Enter') { ev.preventDefault(); document.getElementById('bmMenu').blur(); }
+    if (ev.key === 'Enter') {
+      ev.preventDefault();
+      if (bmAcOpen && bmAcIndex >= 0 && bmAcItems[bmAcIndex]) { pickBaeminAc(bmAcItems[bmAcIndex].name); return; }
+      closeBaeminAc();
+      document.getElementById('bmMenu').blur();
+    }
   });
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && activeTab === 'baemin') {
