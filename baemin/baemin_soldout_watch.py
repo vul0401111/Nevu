@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""배민사장님 앱 자동 품절 — 공폰(Termux) 큐 감시 스크립트 (v1.0.2)
+"""배민사장님 앱 자동 품절 — 공폰(Termux) 큐 감시 스크립트 (v1.0.3)
 
 전용 Firebase 경로(매장 채팅과 무관):
   queue  : .../stores/34e94f86e2a335cb/baeminSoldout/queue.json
@@ -17,7 +17,7 @@
        GET /baemin_soldout?bm_menu=<메뉴명>    (품절)
        GET /baemin_unsoldout?bm_menu=<메뉴명>  (품절해제)
      MacroDroid가 "BAEMINOK:<메뉴명>"을 돌려주면 정상 접수.
-  3) MacroDroid 화면 동작(약 7~8초)이 끝날 때까지 기다린 뒤(그 동안 status=processing)
+  3) MacroDroid 화면 동작(약 14~16초)이 끝날 때까지 기다린 뒤(그 동안 status=processing)
      결과를 queue/<id>.status = "done" | "error" | "skipped" 로 갱신하고
      status.json에 heartbeat(시각·마지막 명령)를 기록한다. 다음 명령은 앞 명령이 끝난 뒤 순서대로 처리.
 
@@ -59,7 +59,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
-VERSION = "1.0.2"
+VERSION = "1.0.3"
 
 FIREBASE_ROOT = ("https://albatima-default-rtdb.firebaseio.com"
                  "/stores/34e94f86e2a335cb/baeminSoldout")
@@ -80,7 +80,7 @@ KEEP_QUEUE = 40                          # 큐에 남겨둘 최근 항목 수(�
 STATE_KEEP_MS = 7 * 24 * 3600 * 1000     # 로컬 처리 기록 보관 기간
 MAX_QUERY_LEN = 40
 HTTP_TIMEOUT = 8.0
-MACRO_WAIT_SECONDS = 7.5   # 웹훅 접수 후 MacroDroid 화면 동작(약 7~8초)이 끝날 때까지 기다려 다음 명령과 겹치지 않게
+MACRO_WAIT_SECONDS = 16.0   # 웹훅 접수 후 MacroDroid 화면 동작(약 14.4초, v4 매크로)이 끝날 때까지 기다려 다음 명령과 겹치지 않게
 
 ACTION_SOLDOUT = "soldout"
 ACTION_UNSOLDOUT = "unsoldout"
