@@ -5486,9 +5486,16 @@ body.chat-active .chat-sender-pin { height: 22px; padding: 0 7px; font-size: 10p
     if (bmAcIndex >= 0 && bmAcItems[bmAcIndex]) input.setAttribute('aria-activedescendant', 'bmAcItem' + bmAcIndex);
     else input.removeAttribute('aria-activedescendant');
   }
+  function bmExactMenuName(v) {
+    const key = bmNorm(v);
+    if (!key) return false;
+    return BAEMIN_MENUS.concat(bmCustomMenus).some((n) => bmNorm(n) === key);
+  }
   function updateBaeminAc() {
     const input = document.getElementById('bmMenu');
     if (!input) return;
+    /* 메뉴 이름을 끝까지 정확히 입력했으면(예: '초코바게트') 추천을 닫아 큰 품절/품절해제 버튼을 가리지 않는다 */
+    if (bmExactMenuName(input.value)) { closeBaeminAc(); return; }
     bmAcItems = bmSuggest(input.value);
     bmAcIndex = -1;
     bmAcOpen = bmAcItems.length > 0;
