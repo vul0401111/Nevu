@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""배민사장님 앱 자동 품절 — 공폰(Termux) 큐 감시 스크립트 (v1.0.3)
+"""배민사장님 앱 자동 품절 — 공폰(Termux) 큐 감시 스크립트 (v1.0.4)
 
 전용 Firebase 경로(매장 채팅과 무관):
   queue  : .../stores/34e94f86e2a335cb/baeminSoldout/queue.json
@@ -34,6 +34,10 @@
   · 기동 시 5분 이상 지난 pending 항목은 "skipped"로 건너뛴다.
   · 실행 중(processing)이던 채로 서버가 재시작된 항목은 "error"로 정리한다(재실행 안 함).
   · 같은 id는 로컬 상태 파일(~/.baemin_auto/state.json)에 기록해 두 번 실행하지 않는다.
+  · (v1.0.4) 메뉴명이 비어 있으면(공백만 포함) MacroDroid를 호출하지 않고 error로 기록한다.
+  · (v1.0.4) 직전 MacroDroid HTTP 호출(성공·에러 모두)이 끝난 뒤 최소 COOLDOWN_SEC(5초)가
+    지나기 전에는 다음 호출을 하지 않고 기다린다. 에코 불일치(특히 'BAEMINOK:' 빈 값) 뒤에도
+    짧은 쿨다운(ECHO_ERROR_COOLDOWN_SEC 5초)을 유지해 연속 요청이 겹치지 않게 한다.
   · 표준 라이브러리만 사용. 외부 패키지 없음.
 
 사용법 (Termux):
@@ -59,7 +63,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
-VERSION = "1.0.3"
+VERSION = "1.0.4"
 
 FIREBASE_ROOT = ("https://albatima-default-rtdb.firebaseio.com"
                  "/stores/34e94f86e2a335cb/baeminSoldout")
@@ -81,6 +85,8 @@ STATE_KEEP_MS = 7 * 24 * 3600 * 1000     # 로컬 처리 기록 보관 기간
 MAX_QUERY_LEN = 40
 HTTP_TIMEOUT = 8.0
 MACRO_WAIT_SECONDS = 16.0   # 웹훅 접수 후 MacroDroid 화면 동작(약 14.4초, v4 매크로)이 끝날 때까지 기다려 다음 명령과 겹치지 않게
+COOLDOWN_SEC = 5.0          # v1.0.4: 직전 MacroDroid HTTP 호출(성공·에러 모두) 종료 뒤 최소 이 초만큼 지나야 다음 호출
+ECHO_ERROR_COOLDOWN_SEC = 5.0   # v1.0.4: 에코 불일치(특히 'BAEMINOK:' 빈 값) 뒤 추가로 유지하는 짧은 쿨다운
 
 ACTION_SOLDOUT = "soldout"
 ACTION_UNSOLDOUT = "unsoldout"
@@ -159,9 +165,14 @@ def validate_command(entry):
     action = normalize_action(entry.get("action"))
     if action not in ACTIONS:
         return None, "알 수 없는 action: %r (soldout|unsoldout)" % (entry.get("action"),)
-    q = normalize_query(entry.get("query"))
+    raw_q = entry.get("query")
+    # v1.0.4 빈 값 가드: 메뉴명이 없거나 공백뿐이면 MacroDroid를 호출하지 않고 즉시 거부한다.
+    # (빈 검색어로 체크박스를 누르면 '빵' 전체가 선택되는 사고 — 2027-01-01 14:29:44 — 를 막는다)
+    if raw_q is None or (isinstance(raw_q, str) and not raw_q.strip()):
+        return None, "메뉴명(query)이 비어 있습니다 — MacroDroid 호출 안 함"
+    q = normalize_query(raw_q)
     if not q:
-        return None, "메뉴명(query)이 비어 있습니다"
+        return None, "메뉴명(query)이 비어 있습니다 — MacroDroid 호출 안 함"
     if len(q) > MAX_QUERY_LEN:
         return None, "메뉴명이 너무 깁니다(%d자, 최대 %d자)" % (len(q), MAX_QUERY_LEN)
     if any(ord(c) < 32 for c in q):
@@ -178,10 +189,15 @@ def build_webhook_url(base, action, query):
 def check_macro_response(text, query):
     """MacroDroid 응답 'BAEMINOK:<보낸 메뉴명>' 검증 → (ok, 메시지)."""
     body = (text or "").strip().lstrip("\ufeff")
-    if body == RESPONSE_PREFIX + query:
+    q = normalize_query(query)
+    if not q:
+        return False, "보낸 메뉴명이 비어 있어 MacroDroid 응답 에코를 확인할 수 없습니다"
+    if body == RESPONSE_PREFIX + q:
         return True, ""
+    if body == RESPONSE_PREFIX:
+        return False, "MacroDroid 응답 에코 불일치: 'BAEMINOK:' 빈 값 (보낸 메뉴: %r)" % q
     if body.startswith(RESPONSE_PREFIX):
-        return False, "MacroDroid 응답 에코 불일치: %r (보낸 메뉴: %r)" % (body[:80], query)
+        return False, "MacroDroid 응답 에코 불일치: %r (보낸 메뉴: %r)" % (body[:80], q)
     return False, "MacroDroid 응답 형식이 다름: %r — 매크로·HTTP 트리거(baemin_soldout/baemin_unsoldout) 확인" % body[:120]
 
 
@@ -388,13 +404,18 @@ def entry_ts(entry):
 class Watcher:
     def __init__(self, base, webhook, state_path, poll=POLL_SECONDS, dry_run=False,
                  macro_wait=MACRO_WAIT_SECONDS, update_url=UPDATE_URL,
-                 update_hour_kst=UPDATE_CHECK_HOUR_KST, script_path=None):
+                 update_hour_kst=UPDATE_CHECK_HOUR_KST, script_path=None,
+                 cooldown=COOLDOWN_SEC, echo_error_cooldown=ECHO_ERROR_COOLDOWN_SEC):
         self.base = base.rstrip("/")
         self.webhook = webhook.rstrip("/")
         self.state_path = state_path
         self.poll = max(0.5, float(poll))
         self.dry_run = dry_run
         self.macro_wait = max(0.0, float(macro_wait))
+        self.cooldown = max(0.0, float(cooldown))
+        self.echo_error_cooldown = max(0.0, float(echo_error_cooldown))
+        self._cooldown_until = 0.0    # time.monotonic() 기준 — 이 시각 전에는 MacroDroid를 다시 호출하지 않는다
+        self._last_macro_call_end = None
         self.update_url = (update_url or "").strip()
         self.update_hour_kst = int(update_hour_kst)
         self.script_path = script_path or os.path.abspath(__file__)
@@ -502,6 +523,8 @@ class Watcher:
             "lastCommand": self.last_command,
             "lastError": self.last_error,
             "lastUpdateCheckDate": self.last_update_check_date,
+            "cooldownSec": self.cooldown,
+            "echoErrorCooldownSec": self.echo_error_cooldown,
         }
         if queue is not None:
             st["queueCount"] = len(queue)
@@ -566,15 +589,19 @@ class Watcher:
             self.finalize(key, entry, STATUS_DONE, "(dry-run) MacroDroid 호출 생략", action=action, query=query)
             return
 
+        # v1.0.4 쿨다운: 직전 MacroDroid HTTP 호출(성공·에러 모두)이 끝난 뒤 최소 cooldown 초를 기다린다.
+        self.wait_cooldown()
         url = build_webhook_url(self.webhook, action, query)
         log("▶ %s '%s' → %s" % (ACTION_LABELS[action], query, url))
         try:
             code, body = http_request("GET", url, timeout=HTTP_TIMEOUT)
         except Exception as e:
+            self.note_macro_call_end()
             self.finalize(key, entry, STATUS_ERROR,
                           "MacroDroid 연결 실패: %s — MacroDroid 앱 실행·접근성·HTTP 서버(8080) 확인" % e,
                           action=action, query=query)
             return
+        self.note_macro_call_end()
 
         if code != 200:
             self.finalize(key, entry, STATUS_ERROR,
@@ -583,6 +610,8 @@ class Watcher:
 
         ok, msg = check_macro_response(body, query)
         if not ok:
+            # 에코 불일치(특히 'BAEMINOK:' 빈 값) 뒤에는 짧은 쿨다운을 한 번 더 보장한다.
+            self.note_echo_mismatch()
             self.finalize(key, entry, STATUS_ERROR, msg, action=action, query=query)
             return
 
@@ -592,6 +621,27 @@ class Watcher:
         self.finalize(key, entry, STATUS_DONE,
                       "MacroDroid 실행 완료 (%s, %.1f초 동작)" % (ACTION_LABELS[action], waited),
                       action=action, query=query)
+
+    def note_macro_call_end(self):
+        """MacroDroid HTTP 호출(성공·에러 모두) 종료 시각 기록 + 기본 쿨다운 설정."""
+        now = time.monotonic()
+        self._last_macro_call_end = now
+        self._cooldown_until = max(self._cooldown_until, now + self.cooldown)
+
+    def note_echo_mismatch(self):
+        """에코 불일치(빈 'BAEMINOK:' 포함) 뒤 추가 짧은 쿨다운을 보장한다."""
+        now = time.monotonic()
+        self._cooldown_until = max(self._cooldown_until, now + self.echo_error_cooldown)
+
+    def wait_cooldown(self):
+        """다음 MacroDroid 호출 전 쿨다운이 남아 있으면 기다린다. 실제로 기다린 초를 돌려준다."""
+        remaining = self._cooldown_until - time.monotonic()
+        if remaining <= 0:
+            return 0.0
+        waited = self._sleep(remaining)
+        if waited > 0:
+            log("⏳ 연속 요청 충돌 방지 쿨다운 %.1f초 대기" % waited)
+        return waited
 
     def _sleep(self, seconds):
         """0.25초 단위로 나눠 자며(_stop 확인 가능) 실제로 잔 시간을 돌려준다."""
